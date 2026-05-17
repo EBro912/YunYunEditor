@@ -4,6 +4,7 @@
   import { parseZip } from '../../lib/io/import';
   import { chart, loadFromImport, updateSong, addLevel } from '../../lib/state/chartStore';
   import { putAudio } from '../../lib/storage/audioStore';
+  import { putImage, deleteImage } from '../../lib/storage/imageStore';
   import { CURRENT_ID } from '../../lib/storage/drafts';
   import { isOggFilename, checkOggSize } from '../../lib/audio/decode';
   import { clearHistory } from '../../lib/state/history';
@@ -36,6 +37,12 @@
       // Persist audio bytes before mutating chart state — App.svelte's $effect picks up the new bytes
       // by re-reading IndexedDB after dirtyTick bumps.
       await putAudio({ id: CURRENT_ID, filename: mod.audio.filename, mime: mod.audio.mime, bytes: mod.audio.bytes });
+      // Mirror the audio rule for the icon: a fresh import must not keep the previous mod's icon.
+      if (mod.icon) {
+        await putImage({ id: CURRENT_ID, filename: mod.icon.filename, mime: mod.icon.mime, bytes: mod.icon.bytes });
+      } else {
+        await deleteImage(CURRENT_ID).catch(() => undefined);
+      }
       loadFromImport(mod);
       // History snapshots only carry chart state. After a fresh import the previous history
       // refers to a different audio file, so undo could pair the old chart with the new audio.

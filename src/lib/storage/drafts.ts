@@ -3,6 +3,7 @@ import type { LevelJson } from '../model/level';
 import { stripId } from '../model/notes';
 import { newId } from '../model/notes';
 import { deleteAudio } from './audioStore';
+import { deleteImage } from './imageStore';
 
 const INDEX_KEY = 'yyedit.drafts.v1';
 const CHART_KEY = (id: string) => `yyedit.draft.${id}.chart`;
@@ -88,6 +89,7 @@ export async function deleteDraft(id: string): Promise<void> {
   writeIndex(all);
   localStorage.removeItem(CHART_KEY(id));
   await deleteAudio(id).catch(() => undefined);
+  await deleteImage(id).catch(() => undefined);
 }
 
 // "Current" is the always-live working draft. Survives reload even if the user never explicitly saves.

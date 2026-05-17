@@ -1,8 +1,10 @@
 {
 	"ID": "ExampleSong",
 	"Audio": "example.ogg",
+	"Icon": "stacks.png",
 	"Title": "Example Title",
 	"Artist": "Example Artist",
+	"ListArtist": "Example List Artist",
 	"Lyricist": "Example Lyricist",
 	"Composer": "Unknown",
 	"Arranger": "Unknown",
