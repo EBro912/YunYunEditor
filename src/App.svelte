@@ -18,6 +18,7 @@
   import { copySelection, pasteAtPlayhead } from './lib/state/clipboard';
   import { readCurrent, CURRENT_ID, reassignNoteIds } from './lib/storage/drafts';
   import { getAudio, deleteAudio } from './lib/storage/audioStore';
+  import { getImage, deleteImage } from './lib/storage/imageStore';
   import { scheduleAutosave, flushNow, setupBeforeUnloadFlush } from './lib/storage/autosave';
   import { emptySong } from './lib/model/song';
   import type { ImportedMod } from './lib/io/import';
@@ -110,10 +111,12 @@
     if (cur) {
       reassignNoteIds(cur);
       const audio = await getAudio(CURRENT_ID).catch(() => undefined);
+      const icon = await getImage(CURRENT_ID).catch(() => undefined);
       const mod: ImportedMod = {
         song: cur.song,
         levels: new Map(Object.entries(cur.levels)),
         audio: audio ?? { filename: cur.song.Audio || 'audio.ogg', mime: 'audio/ogg', bytes: new ArrayBuffer(0) },
+        icon: icon ?? null,
         modFolderName: cur.song.ID || 'mod',
         warnings: [],
       };
@@ -176,6 +179,7 @@
     // Drop the IDB audio first — otherwise the audio rehydrate $effect (triggered by setChart's
     // dirtyTick bump) finds the leftover bytes and reloads them straight back into the transport.
     await deleteAudio(CURRENT_ID).catch(() => undefined);
+    await deleteImage(CURRENT_ID).catch(() => undefined);
     setChart({ song: emptySong(), levels: {}, activeLevelPath: null });
     // History snapshots are chart-only; an undo across a project swap would restore the previous
     // chart against the new (empty) audio. Drop history so undo can't desync them.

@@ -9,6 +9,8 @@ export interface ExportInput {
   // Keyed by level Path (matches each Levels[].Path entry).
   levels: Map<string, LevelJson>;
   audio: { filename: string; bytes: ArrayBuffer } | null;
+  // Optional cosmetic asset — null when the song has no Icon.
+  icon: { filename: string; bytes: ArrayBuffer } | null;
   modFolderName: string;
 }
 
@@ -45,6 +47,11 @@ export async function buildZip(input: ExportInput): Promise<ExportResult | Expor
 
   if (input.audio) {
     dir.file(input.song.Audio || input.audio.filename, input.audio.bytes);
+  }
+
+  // song.Icon is always emitted (even as "") by stringifySong; only the bytes are conditional.
+  if (input.icon) {
+    dir.file(input.song.Icon || input.icon.filename, input.icon.bytes);
   }
 
   const blob = await zip.generateAsync({

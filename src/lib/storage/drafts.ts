@@ -1,8 +1,10 @@
 import type { SongJson } from '../model/song';
+import { emptySong, normalizeSong } from '../model/song';
 import type { LevelJson } from '../model/level';
 import { stripId } from '../model/notes';
 import { newId } from '../model/notes';
 import { deleteAudio } from './audioStore';
+import { deleteImage } from './imageStore';
 
 const INDEX_KEY = 'yyedit.drafts.v1';
 const CHART_KEY = (id: string) => `yyedit.draft.${id}.chart`;
@@ -39,7 +41,11 @@ export function readDraft(id: string): DraftChart | null {
   const raw = localStorage.getItem(CHART_KEY(id));
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as DraftChart;
+    const parsed = JSON.parse(raw) as DraftChart;
+    // Drafts/current autosaves written before loader 0.4.1 carry no ListArtist/Icon. Normalize
+    // here (same coercion as zip import) so a revived draft can't export a song.json missing a
+    // field the loader rejects.
+    return { ...parsed, song: normalizeSong(parsed.song ?? emptySong()) };
   } catch {
     return null;
   }
@@ -88,6 +94,7 @@ export async function deleteDraft(id: string): Promise<void> {
   writeIndex(all);
   localStorage.removeItem(CHART_KEY(id));
   await deleteAudio(id).catch(() => undefined);
+  await deleteImage(id).catch(() => undefined);
 }
 
 // "Current" is the always-live working draft. Survives reload even if the user never explicitly saves.

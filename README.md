@@ -10,10 +10,11 @@ A web-based visual chart editor for [YunYunLoader](https://github.com/EBro912/Yu
 
 1. Click the 'New' button to start a new song, or drag and drop a YunYunLoader mod `.zip` anywhere in the window or click **Import .zip** to start from an existing mod.
 2. To swap the audio track, click **Import audio** (or drop a `.ogg` file anywhere). The filename in `song.json`'s `Audio` field is updated automatically.
-3. Click the '+ Level' button to add a new level to your song. 
-4. Select a tool from **Tools** section and click on the track to add notes to the song. You can select and drag existing notes around by clicking on them once placed. You can also add events such as BGM changes, Time Signature changes, and Phase changes using the **Events** section.
-5. Save your progress as a draft in the **Drafts** panel. You can then come back later and load a draft to resume your work.
-6. **Export** automatically creates a YunYunLoader-ready ZIP file, ready to extract into the `Songs/` directory.
+3. Fill in the song metadata in the **Song** panel. **List Artist** is required and appears under the song title in the in-game song list. You can optionally pick an **Icon** image in `.png` or `.jpg` format, recommended 180×80 but any size is accepted.
+4. Click the '+ Level' button to add a new level to your song. 
+5. Select a tool from **Tools** section and click on the track to add notes to the song. You can select and drag existing notes around by clicking on them once placed. You can also add events such as BGM changes, Time Signature changes, and Phase changes using the **Events** section.
+6. Save your progress as a draft in the **Drafts** panel. You can then come back later and load a draft to resume your work.
+7. **Export** automatically creates a YunYunLoader-ready ZIP file, ready to extract into the `Songs/` directory.
 
 ### Shortcuts
 

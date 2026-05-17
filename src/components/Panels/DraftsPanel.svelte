@@ -15,6 +15,7 @@
   import { get } from 'svelte/store';
   import { chart, loadFromImport, dirty, markClean } from '../../lib/state/chartStore';
   import { putAudio, getAudio, deleteAudio } from '../../lib/storage/audioStore';
+  import { putImage, getImage, deleteImage } from '../../lib/storage/imageStore';
   import { clearHistory } from '../../lib/state/history';
   import type { ImportedMod } from '../../lib/io/import';
 
@@ -40,6 +41,9 @@
     try {
       const cur = await getAudio(CURRENT_ID);
       if (cur) await putAudio({ ...cur, id });
+      // Icon bytes follow the same rule — copy alongside audio so the draft is self-contained.
+      const curIcon = await getImage(CURRENT_ID);
+      if (curIcon) await putImage({ ...curIcon, id });
     } catch (err: any) {
       alert(`Save draft failed (audio): ${err?.message ?? err}`);
       return;
@@ -72,8 +76,10 @@
     const d = readDraft(id);
     if (!d) return;
     let audio: Awaited<ReturnType<typeof getAudio>>;
+    let icon: Awaited<ReturnType<typeof getImage>>;
     try {
       audio = await getAudio(id);
+      icon = await getImage(id);
     } catch (err: any) {
       alert(`Load draft failed (audio read): ${err?.message ?? err}`);
       return;
@@ -88,6 +94,11 @@
       } else {
         await deleteAudio(CURRENT_ID);
       }
+      if (icon) {
+        await putImage({ ...icon, id: CURRENT_ID });
+      } else {
+        await deleteImage(CURRENT_ID);
+      }
     } catch (err: any) {
       alert(`Load draft failed (audio swap): ${err?.message ?? err}`);
       return;
@@ -96,6 +107,7 @@
       song: d.song,
       levels: new Map(Object.entries(d.levels)),
       audio: audio ?? { filename: d.song.Audio || 'audio.ogg', mime: 'audio/ogg', bytes: new ArrayBuffer(0) },
+      icon: icon ?? null,
       modFolderName: d.song.ID || 'mod',
       warnings: [],
     };

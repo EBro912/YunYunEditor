@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type { SongJson } from '../model/song';
+import { normalizeSong } from '../model/song';
 import type { LevelJson } from '../model/level';
 import { newId } from '../model/notes';
 import { validateLevelEngine, type ValidationIssue } from './validate';
@@ -8,8 +9,14 @@ export interface ImportedMod {
   song: SongJson;
   levels: Map<string, LevelJson>;
   audio: { filename: string; mime: string; bytes: ArrayBuffer };
+  // Optional cosmetic asset — null when the mod has no Icon or its file is missing from the zip.
+  icon?: { filename: string; mime: string; bytes: ArrayBuffer } | null;
   modFolderName: string;
   warnings: ValidationIssue[];
+}
+
+function iconMime(filename: string): string {
+  return /\.png$/i.test(filename) ? 'image/png' : 'image/jpeg';
 }
 
 export class ImportError extends Error {
@@ -75,6 +82,21 @@ export async function parseZip(file: File | Blob): Promise<ImportedMod> {
   if (!audioEntry) throw new ImportError(`audio file "${song.Audio}" not found in zip`);
   const audioBytes = await audioEntry.async('arraybuffer');
 
+  // Icon: optional. Unlike audio, a missing/absent icon must not fail the import — it's cosmetic.
+  let icon: ImportedMod['icon'] = null;
+  if (song.Icon) {
+    const iconEntry = zip.file(baseDir + song.Icon);
+    if (!iconEntry) {
+      warnings.push({ severity: 'warning', message: `icon file "${song.Icon}" not found in zip` });
+    } else {
+      icon = {
+        filename: song.Icon,
+        mime: iconMime(song.Icon),
+        bytes: await iconEntry.async('arraybuffer'),
+      };
+    }
+  }
+
   return {
     song,
     levels,
@@ -83,6 +105,7 @@ export async function parseZip(file: File | Blob): Promise<ImportedMod> {
       mime: 'audio/ogg',
       bytes: audioBytes,
     },
+    icon,
     modFolderName,
     warnings,
   };
@@ -115,7 +138,21 @@ export function parseSongJson(text: string): SongJson {
     if (typeof ref.Difficulty !== 'number') throw new ImportError(`song.json: Levels[${i}].Difficulty must be a number`);
     if (typeof ref.Path !== 'string') throw new ImportError(`song.json: Levels[${i}].Path must be a string`);
   }
-  return raw as unknown as SongJson;
+  // Construct an explicit SongJson rather than passing raw through; normalizeSong applies the
+  // lenient 0.4.1-field coercion (ListArtist/Icon → "" when missing, since pre-0.4.1 mods omit
+  // them) — shared with the draft-load path so the rule lives in one place.
+  return normalizeSong({
+    ID: raw.ID as string,
+    Audio: raw.Audio as string,
+    Title: raw.Title as string,
+    Artist: raw.Artist as string,
+    ListArtist: raw.ListArtist as string,
+    Lyricist: raw.Lyricist as string,
+    Composer: raw.Composer as string,
+    Arranger: raw.Arranger as string,
+    Icon: raw.Icon as string,
+    Levels: raw.Levels as unknown as SongJson['Levels'],
+  });
 }
 
 function asTickedNumber(v: unknown, fallbackTick: number, fallbackValue: number, key: string): { Tick: number; Value: number } {

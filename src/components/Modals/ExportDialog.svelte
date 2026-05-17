@@ -2,6 +2,7 @@
   import { chart } from '../../lib/state/chartStore';
   import { buildZip, downloadBlob, downloadText, downloadBytes, sanitizeFolderName, stringifySong, stringifyLevel } from '../../lib/io/export';
   import { getAudio } from '../../lib/storage/audioStore';
+  import { getImage } from '../../lib/storage/imageStore';
   import { CURRENT_ID } from '../../lib/storage/drafts';
   import { validateForExport, type ValidationIssue } from '../../lib/io/validate';
 
@@ -26,10 +27,12 @@
     busy = true;
     try {
       const audio = await getAudio(CURRENT_ID).catch(() => undefined);
+      const icon = await getImage(CURRENT_ID).catch(() => undefined);
       const result = await buildZip({
         song: $chart.song,
         levels: new Map(Object.entries($chart.levels)),
         audio: audio ? { filename: audio.filename, bytes: audio.bytes } : null,
+        icon: icon ? { filename: icon.filename, bytes: icon.bytes } : null,
         modFolderName: sanitizeFolderName(folderName),
       });
       if (!result.ok) {
