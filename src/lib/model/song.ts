@@ -25,6 +25,19 @@ export interface SongJson {
   Levels: SongLevelRef[];
 }
 
+// Single source of truth for the lenient 0.4.1-field coercion. Any path that revives a SongJson
+// from outside the editor — zip import (parseSongJson) or a persisted draft/current autosave
+// (readDraft) — must run it through here: drafts written before 0.4.1 carry no ListArtist/Icon,
+// and JSON.stringify drops `undefined`, so an un-normalized song exports a song.json missing a
+// field the loader rejects. validateForExport remains the gate for an *empty* ListArtist.
+export function normalizeSong(raw: SongJson): SongJson {
+  return {
+    ...raw,
+    ListArtist: typeof raw.ListArtist === 'string' ? raw.ListArtist : '',
+    Icon: typeof raw.Icon === 'string' ? raw.Icon : '',
+  };
+}
+
 export function emptySong(): SongJson {
   return {
     ID: '',

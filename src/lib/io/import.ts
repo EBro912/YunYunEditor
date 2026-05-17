@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type { SongJson } from '../model/song';
+import { normalizeSong } from '../model/song';
 import type { LevelJson } from '../model/level';
 import { newId } from '../model/notes';
 import { validateLevelEngine, type ValidationIssue } from './validate';
@@ -137,21 +138,21 @@ export function parseSongJson(text: string): SongJson {
     if (typeof ref.Difficulty !== 'number') throw new ImportError(`song.json: Levels[${i}].Difficulty must be a number`);
     if (typeof ref.Path !== 'string') throw new ImportError(`song.json: Levels[${i}].Path must be a string`);
   }
-  // Construct an explicit SongJson rather than passing raw through: ListArtist/Icon were added in
-  // loader 0.4.1, so pre-0.4.1 mods omit them — coerce missing/non-string to "" (lenient, unlike
-  // the strict fields above) and keep validateForExport as the gate for an empty ListArtist.
-  return {
+  // Construct an explicit SongJson rather than passing raw through; normalizeSong applies the
+  // lenient 0.4.1-field coercion (ListArtist/Icon → "" when missing, since pre-0.4.1 mods omit
+  // them) — shared with the draft-load path so the rule lives in one place.
+  return normalizeSong({
     ID: raw.ID as string,
     Audio: raw.Audio as string,
     Title: raw.Title as string,
     Artist: raw.Artist as string,
-    ListArtist: typeof raw.ListArtist === 'string' ? raw.ListArtist : '',
+    ListArtist: raw.ListArtist as string,
     Lyricist: raw.Lyricist as string,
     Composer: raw.Composer as string,
     Arranger: raw.Arranger as string,
-    Icon: typeof raw.Icon === 'string' ? raw.Icon : '',
+    Icon: raw.Icon as string,
     Levels: raw.Levels as unknown as SongJson['Levels'],
-  };
+  });
 }
 
 function asTickedNumber(v: unknown, fallbackTick: number, fallbackValue: number, key: string): { Tick: number; Value: number } {

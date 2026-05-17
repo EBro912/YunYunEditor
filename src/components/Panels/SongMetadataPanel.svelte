@@ -54,8 +54,8 @@
         return;
       }
       try {
-        // Discrete action, so snapshot before the mutation (text fields snapshot on focus).
-        pushHistory();
+        // Icon is an IDB-backed asset, not undoable document state (see history.ts) — no
+        // pushHistory: a snapshot here would just clear the redo stack for a non-undoable action.
         const bytes = await f.arrayBuffer();
         const mime = f.type || (/\.png$/i.test(f.name) ? 'image/png' : 'image/jpeg');
         await putImage({ id: CURRENT_ID, filename: f.name, mime, bytes });
@@ -69,7 +69,7 @@
   }
 
   async function removeIcon(): Promise<void> {
-    pushHistory();
+    // Asset removal, not undoable document state — see pickIcon / history.ts.
     await deleteImage(CURRENT_ID).catch(() => undefined);
     updateSong({ Icon: '' });
     await refreshIconPreview();
