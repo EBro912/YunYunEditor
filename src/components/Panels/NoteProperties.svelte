@@ -2,7 +2,8 @@
   import { editor } from '../../lib/state/editorStore';
   import { activeLevel, mutateActiveLevel } from '../../lib/state/chartStore';
   import { pushHistory } from '../../lib/state/history';
-  import { LANE_RANGE, type SingleNote, type HoldNote, type RushNote } from '../../lib/model/notes';
+  import type { SingleNote, HoldNote, RushNote } from '../../lib/model/notes';
+  import { shiftSelectedNotes } from '../../lib/model/occupancy';
 
   type AnyNote = (SingleNote | HoldNote | RushNote) & { id?: string };
   type Kind = 'single' | 'hold' | 'rush';
@@ -20,24 +21,29 @@
   function nudge(field: 'Tick' | 'Lane' | 'Duration', delta: number) {
     if (selectedNotes.length === 0) return;
     const ids = new Set($editor.selection);
+    const lvl = $activeLevel;
+    if (!lvl) return;
+    if (field === 'Tick' || field === 'Lane') {
+      const next = shiftSelectedNotes(lvl, ids, field === 'Tick' ? delta : 0, field === 'Lane' ? delta : 0, {
+        preventDuplicates: $editor.preventDuplicates,
+      });
+      // null = the nudge would stack notes onto occupied cells — block it entirely.
+      if (!next) return;
+      pushHistory();
+      mutateActiveLevel(() => next);
+      return;
+    }
+    // Duration doesn't affect (Tick, Lane) occupancy — plain per-note update.
     pushHistory();
-    mutateActiveLevel((lvl) => {
-      // Rush notes occupy Lane and Lane+1, so the left lane must stay within [min, max-1] —
-      // clamping to LANE_RANGE.max would push the right half off the visible playfield and
-      // the renderer would silently skip the note.
-      const map = (laneMax: number) => (n: AnyNote): AnyNote => {
-        if (!n.id || !ids.has(n.id)) return n;
-        const nn: AnyNote = { ...n };
-        if (field === 'Tick') nn.Tick = Math.max(0, n.Tick + delta);
-        else if (field === 'Lane') nn.Lane = Math.max(LANE_RANGE.min, Math.min(laneMax, n.Lane + delta));
-        else if (field === 'Duration' && 'Duration' in nn) (nn as HoldNote).Duration = Math.max(1, (n as HoldNote).Duration + delta);
-        return nn;
+    mutateActiveLevel((cur) => {
+      const map = (n: AnyNote): AnyNote => {
+        if (!n.id || !ids.has(n.id) || !('Duration' in n)) return n;
+        return { ...n, Duration: Math.max(1, (n as HoldNote).Duration + delta) };
       };
       return {
-        ...lvl,
-        SingleNotes: lvl.SingleNotes.map(map(LANE_RANGE.max)) as SingleNote[],
-        HoldNotes: lvl.HoldNotes.map(map(LANE_RANGE.max)) as HoldNote[],
-        RushNotes: lvl.RushNotes.map(map(LANE_RANGE.max - 1)) as RushNote[],
+        ...cur,
+        HoldNotes: cur.HoldNotes.map(map) as HoldNote[],
+        RushNotes: cur.RushNotes.map(map) as RushNote[],
       };
     });
   }

@@ -6,6 +6,7 @@ import { chart, mutateActiveLevel } from './chartStore';
 import { editor } from './editorStore';
 import { pushHistory } from './history';
 import { LANE_RANGE, newId, type SingleNote, type HoldNote, type RushNote } from '../model/notes';
+import { occupiedCells, anyCollision, type Candidate } from '../model/occupancy';
 import { transport } from '../audio/engine';
 import { buildTempoMap, secondsToTick } from '../timing/ticks';
 
@@ -91,6 +92,14 @@ export function pasteAtPlayhead(): boolean {
     }
   }
   if (targets.length === 0) return false;
+
+  // Same rule as placement and drag-move: pasting onto occupied cells would stack notes, so
+  // block the whole paste. Pasted notes are all new — no id exclusions. anyCollision also
+  // catches two clipboard entries landing on the same cell.
+  if (get(editor).preventDuplicates) {
+    const candidates: Candidate[] = targets.map((t) => ({ Tick: t.tick, Lane: t.lane, kind: t.kind }));
+    if (anyCollision(candidates, occupiedCells(lvl))) return false;
+  }
 
   pushHistory();
   const newIds = new Set<string>();

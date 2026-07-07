@@ -26,8 +26,8 @@
   import { playbackFx } from './lib/audio/playbackFx';
   import { buildTempoMap, secondsToTick, tickToSeconds } from './lib/timing/ticks';
   import { SNAP_DIVISIONS, snapTick, type SnapDivision } from './lib/timing/snap';
-  import { mirrorLane, newId, type HoldNote, type RushNote, type SingleNote } from './lib/model/notes';
-  import type { LevelJson } from './lib/model/level';
+  import { mirrorLane, newId, type SingleNote } from './lib/model/notes';
+  import { occupiedCells, cellKey, shiftSelectedNotes } from './lib/model/occupancy';
 
   let exportOpen = $state(false);
   let aboutOpen = $state(false);
@@ -233,18 +233,14 @@
     void num;
     const ids = new Set($editor.selection);
     if (ids.size === 0) return;
+    const lvl = $activeLevel;
+    if (!lvl) return;
     const dTick = sign * Math.round(480 / den);
+    const next = shiftSelectedNotes(lvl, ids, dTick, 0, { preventDuplicates: $editor.preventDuplicates });
+    // null = the nudge would stack notes onto occupied cells — block it entirely.
+    if (!next) return;
     pushHistory();
-    mutateActiveLevel((lvl) => {
-      const map = <T extends { id?: string; Tick: number }>(arr: T[]): T[] =>
-        arr.map((n) => (n.id && ids.has(n.id) ? { ...n, Tick: Math.max(0, n.Tick + dTick) } : n));
-      return {
-        ...lvl,
-        SingleNotes: map(lvl.SingleNotes) as SingleNote[],
-        HoldNotes: map(lvl.HoldNotes) as HoldNote[],
-        RushNotes: map(lvl.RushNotes) as RushNote[],
-      };
-    });
+    mutateActiveLevel(() => next);
   }
 
   function deleteSelection() {
@@ -372,13 +368,6 @@
     return Math.round(480 / SNAP_DIVISIONS[d]);
   }
 
-  function hasNoteAt(lvl: LevelJson, tick: number, lane: number): boolean {
-    if (lvl.SingleNotes.some((n) => n.Tick === tick && n.Lane === lane)) return true;
-    if (lvl.HoldNotes.some((n) => n.Tick === tick && n.Lane === lane)) return true;
-    if (lvl.RushNotes.some((n) => n.Tick === tick && (n.Lane === lane || n.Lane + 1 === lane))) return true;
-    return false;
-  }
-
   // SDKL key handler: drop a single note at the current playhead tick in the given lane. Snaps
   // when snap is enabled, respects preventDuplicates, mirrors when mirrorPlacement is on. Matches
   // in-game keybinds so muscle memory carries over for chart authors.
@@ -389,9 +378,9 @@
       ? Math.max(0, snapTick($editor.playheadTick, lvl.InitTimeSignature, lvl.TimeSignature, $editor.snapDivision))
       : Math.max(0, $editor.playheadTick);
     const mirror = $editor.mirrorPlacement ? mirrorLane(lane) : null;
-    const blockDup = $editor.preventDuplicates;
-    const primaryBlocked = blockDup && hasNoteAt(lvl, tick, lane);
-    const mirrorBlocked = mirror != null && blockDup && hasNoteAt(lvl, tick, mirror);
+    const occupied = $editor.preventDuplicates ? occupiedCells(lvl) : null;
+    const primaryBlocked = !!occupied && occupied.has(cellKey(tick, lane));
+    const mirrorBlocked = mirror != null && !!occupied && occupied.has(cellKey(tick, mirror));
     if (primaryBlocked && (mirror == null || mirrorBlocked)) return;
     pushHistory();
     mutateActiveLevel((l) => {

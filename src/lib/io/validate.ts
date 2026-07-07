@@ -2,6 +2,8 @@ import type { SongJson } from '../model/song';
 import type { LevelJson } from '../model/level';
 import { SUPPORTED_LEVELS } from '../model/level';
 import { LANE_RANGE } from '../model/notes';
+import { findStackedNotes } from '../model/occupancy';
+import { buildTempoMap, secondsToTick } from '../timing/ticks';
 
 export interface ValidationIssue {
   severity: 'error' | 'warning';
@@ -43,6 +45,7 @@ export function validateForExport(
   song: SongJson,
   levels: Map<string, LevelJson>,
   hasAudio: boolean,
+  opts?: { audioDurationSec?: number },
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
@@ -170,6 +173,29 @@ export function validateForExport(
         severity: 'warning',
         message: `${path}: Level ${lvl.Level} is outside the slots the game currently surfaces (${SUPPORTED_LEVELS.join(', ')}) — the file will load but won't appear in-game`,
       });
+    }
+    // Stacked notes are valid JSON the loader accepts, but they overlap invisibly in-game.
+    // Always warn — regardless of the editor's preventDuplicates toggle — so a stack that
+    // slipped in (or was placed deliberately with the toggle off) is visible before shipping.
+    const stacked = findStackedNotes(lvl);
+    if (stacked.length > 0) {
+      issues.push({
+        severity: 'warning',
+        message: `${path}: ${stacked.length} spot(s) have stacked notes sharing a Tick/Lane (first at tick ${stacked[0].Tick}, lane ${stacked[0].Lane}) — they will overlap in-game`,
+      });
+    }
+    // Notes whose head starts after the audio ends never spawn in-game — the chart just runs
+    // out of song. Tails past the end are fine (the hold simply gets cut off).
+    const dur = opts?.audioDurationSec ?? 0;
+    if (dur > 0) {
+      const maxTick = secondsToTick(dur, buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents), lvl.ScoreOffset);
+      const past = [...lvl.SingleNotes, ...lvl.HoldNotes, ...lvl.RushNotes].filter((n) => n.Tick > maxTick).length;
+      if (past > 0) {
+        issues.push({
+          severity: 'warning',
+          message: `${path}: ${past} note(s) start after the audio ends and will never spawn in-game`,
+        });
+      }
     }
   }
 

@@ -5,7 +5,7 @@
   import { buildTempoMap, tickToSeconds, secondsToTick } from '../../lib/timing/ticks';
   import { snapTick } from '../../lib/timing/snap';
   import { LANE_RANGE, newId, mirrorLane, type SingleNote, type HoldNote, type RushNote } from '../../lib/model/notes';
-  import type { LevelJson } from '../../lib/model/level';
+  import { occupiedCells, cellKey, noteCells, shiftSelectedNotes } from '../../lib/model/occupancy';
   import { pushHistory } from '../../lib/state/history';
   import { transport } from '../../lib/audio/engine';
   import { buildWaveformPeaks, type WaveformData } from '../../lib/audio/waveform';
@@ -280,23 +280,14 @@
     }
   }
 
-  // Returns true if any existing note in the active level occupies (tick, lane). Rush notes occupy
-  // two adjacent lanes (Lane, Lane+1), so their collision footprint is wider than their stored Lane.
-  function hasNoteAt(lvl: LevelJson, tick: number, lane: number): boolean {
-    if (lvl.SingleNotes.some((n) => n.Tick === tick && n.Lane === lane)) return true;
-    if (lvl.HoldNotes.some((n) => n.Tick === tick && n.Lane === lane)) return true;
-    if (lvl.RushNotes.some((n) => n.Tick === tick && (n.Lane === lane || n.Lane + 1 === lane))) return true;
-    return false;
-  }
-
   function placeSingle(tick: number, lane: number) {
     const state = buildState();
     if (!state) return;
     const wantMirror = $editor.mirrorPlacement;
     const mirror = wantMirror ? mirrorLane(lane) : null;
-    const blockDup = $editor.preventDuplicates;
-    const primaryBlocked = blockDup && hasNoteAt(state.level, tick, lane);
-    const mirrorBlocked = mirror != null && blockDup && hasNoteAt(state.level, tick, mirror);
+    const occupied = $editor.preventDuplicates ? occupiedCells(state.level) : null;
+    const primaryBlocked = !!occupied && occupied.has(cellKey(tick, lane));
+    const mirrorBlocked = mirror != null && !!occupied && occupied.has(cellKey(tick, mirror));
     if (primaryBlocked && (mirror == null || mirrorBlocked)) return;
     pushHistory();
     mutateActiveLevel((lvl) => {
@@ -343,15 +334,11 @@
           ? mirrorLane(lane + 1)
           : mirrorLane(lane)
         : null;
-      const blockDup = $editor.preventDuplicates;
       const state = buildState();
-      // Rush occupies (Lane, Lane+1), so probe both slots when checking for collisions.
-      const placementBlocked = (l: number): boolean => {
-        if (!blockDup || !state) return false;
-        if (hasNoteAt(state.level, tickFrom, l)) return true;
-        if (toolKind === 'rush' && hasNoteAt(state.level, tickFrom, l + 1)) return true;
-        return false;
-      };
+      const occupied = $editor.preventDuplicates && state ? occupiedCells(state.level) : null;
+      // noteCells probes both rush slots (Lane, Lane+1) when checking for collisions.
+      const placementBlocked = (l: number): boolean =>
+        !!occupied && noteCells(tickFrom, l, toolKind).some((k) => occupied.has(k));
       const primaryBlocked = placementBlocked(lane);
       const mirrorBlocked = mirrorL != null && placementBlocked(mirrorL);
       if (primaryBlocked && (mirrorL == null || mirrorBlocked)) {
@@ -382,27 +369,18 @@
       const dTick = drag.currentTick - drag.startCellTick;
       const dLane = drag.currentLane - drag.startCellLane;
       if (dTick !== 0 || dLane !== 0) {
-        const ids = drag.ids;
-        pushHistory();
-        mutateActiveLevel((lvl) => {
-          // Rush notes occupy Lane and Lane+1 — clamping to LANE_RANGE.max would push the right
-          // half outside the visible range, where the renderer silently skips it. Use max-1 for rush.
-          const shift = <T extends { id?: string; Tick: number; Lane: number }>(laneMax: number) => (arr: T[]): T[] =>
-            arr.map((n) => {
-              if (!n.id || !ids.has(n.id)) return n;
-              return {
-                ...n,
-                Tick: Math.max(0, n.Tick + dTick),
-                Lane: Math.max(LANE_RANGE.min, Math.min(laneMax, n.Lane + dLane)),
-              };
-            });
-          return {
-            ...lvl,
-            SingleNotes: shift<SingleNote>(LANE_RANGE.max)(lvl.SingleNotes),
-            HoldNotes: shift<HoldNote>(LANE_RANGE.max)(lvl.HoldNotes),
-            RushNotes: shift<RushNote>(LANE_RANGE.max - 1)(lvl.RushNotes),
-          };
-        });
+        const state = buildState();
+        if (state) {
+          const next = shiftSelectedNotes(state.level, drag.ids, dTick, dLane, {
+            preventDuplicates: $editor.preventDuplicates,
+          });
+          // null = the move would stack notes onto occupied cells — reject the whole drag and
+          // leave the chart untouched (the ghost simply snaps back, same feel as placement).
+          if (next) {
+            pushHistory();
+            mutateActiveLevel(() => next);
+          }
+        }
       }
     }
     drag = null;

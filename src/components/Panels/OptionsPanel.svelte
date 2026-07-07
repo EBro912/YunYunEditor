@@ -16,6 +16,7 @@
   import { snapTick } from '../../lib/timing/snap';
   import type { LevelJson } from '../../lib/model/level';
   import type { HoldNote, RushNote, SingleNote } from '../../lib/model/notes';
+  import { dedupeStackedNotes } from '../../lib/model/occupancy';
 
   function patchScoreOffset(v: number) {
     const lvl = $activeLevel;
@@ -36,49 +37,6 @@
     patchScoreOffset((lvl.ScoreOffset ?? 0) + sign * 0.001);
   }
 
-  // After resnapping, notes that previously sat at different ticks may collapse to the same tick.
-  // When preventDuplicates is on, drop the redundant copies. `movable` flags which notes were
-  // actually snapped: only those are eligible to be dropped — unmovable notes are seeded into the
-  // occupied set first so a "resnap selected" action can never silently delete unselected notes.
-  function dedupePositions(lvl: LevelJson, movable: (id: string | undefined) => boolean): LevelJson {
-    const seen = new Set<string>();
-    const key = (t: number, l: number) => `${t}/${l}`;
-    const occupySimple = (n: { Tick: number; Lane: number }) => {
-      seen.add(key(n.Tick, n.Lane));
-    };
-    // Rush occupies (Lane, Lane+1) — register both slots so a later single/hold can't sneak in.
-    const occupyRush = (n: { Tick: number; Lane: number }) => {
-      seen.add(key(n.Tick, n.Lane));
-      seen.add(key(n.Tick, n.Lane + 1));
-    };
-    for (const n of lvl.SingleNotes) if (!movable(n.id)) occupySimple(n);
-    for (const n of lvl.HoldNotes) if (!movable(n.id)) occupySimple(n);
-    for (const n of lvl.RushNotes) if (!movable(n.id)) occupyRush(n);
-
-    const keepSimple = <T extends { id?: string; Tick: number; Lane: number }>(n: T): boolean => {
-      if (!movable(n.id)) return true;
-      const k = key(n.Tick, n.Lane);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    };
-    const keepRush = (n: { id?: string; Tick: number; Lane: number }): boolean => {
-      if (!movable(n.id)) return true;
-      const k1 = key(n.Tick, n.Lane);
-      const k2 = key(n.Tick, n.Lane + 1);
-      if (seen.has(k1) || seen.has(k2)) return false;
-      seen.add(k1);
-      seen.add(k2);
-      return true;
-    };
-    return {
-      ...lvl,
-      SingleNotes: lvl.SingleNotes.filter(keepSimple),
-      HoldNotes: lvl.HoldNotes.filter(keepSimple),
-      RushNotes: lvl.RushNotes.filter(keepRush),
-    };
-  }
-
   function resnapNotes(lvl: LevelJson, predicate: (id: string | undefined) => boolean): LevelJson {
     const snap = (tick: number) =>
       snapTick(tick, lvl.InitTimeSignature, lvl.TimeSignature, $editor.snapDivision);
@@ -90,7 +48,11 @@
       HoldNotes: apply(lvl.HoldNotes) as HoldNote[],
       RushNotes: apply(lvl.RushNotes) as RushNote[],
     };
-    return $editor.preventDuplicates ? dedupePositions(snapped, predicate) : snapped;
+    // Resnapping can collapse notes that sat at different ticks onto the same cell. When
+    // preventDuplicates is on, drop the redundant copies — only notes the predicate actually
+    // snapped are eligible; the rest seed the occupied set (see dedupeStackedNotes) so a
+    // "resnap selected" can never silently delete unselected notes.
+    return $editor.preventDuplicates ? dedupeStackedNotes(snapped, predicate).level : snapped;
   }
 
   function resnapSelected() {
