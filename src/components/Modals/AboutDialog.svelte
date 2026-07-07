@@ -15,6 +15,22 @@
 
   const changelog: ChangelogEntry[] = [
     {
+      version: '0.5.0',
+      changes: [
+        'Added drag-select: with the Select tool, drag on empty space to box-select notes. Hold Shift to add to the current selection, or press Ctrl+A to select everything.',
+        'Added a Note Counts panel showing per-type and total note counts for the active level.',
+        'Added automatic BPM detection: the Detect BPM button in the Events BPM tab estimates the tempo from the loaded audio.',
+        '"Prevent duplicate notes" now also covers dragging, nudging, and pasting; imports clean up already-stacked notes, and Export warns if any stacks remain.',
+        'Export now also warns about notes that start after the audio ends.',
+        'Keyboard shortcuts no longer trigger behind open dialogs; Escape closes the topmost dialog or cancels a drag.',
+        'Fixed pasting near the end of the song creating zero-length notes piled on the final tick.',
+        'Fixed undo during a drag corrupting the chart, and clicking into a field wiping the redo stack.',
+        "Fixed editing a BPM or Time Signature event's Tick onto another event silently disabling it.",
+        'Fixed imported charts with invalid BPM values rendering a blank canvas.',
+        'Autosave now warns instead of silently stopping when browser storage is full.',
+      ],
+    },
+    {
       version: '0.4.1',
       changes: [
         'Added support for the new "List Artist" field, shown beneath the song title in the in-game song list.',
