@@ -12,7 +12,7 @@
   import KeybindsDialog from './components/Modals/KeybindsDialog.svelte';
 
   import { chart, activeLevel, dirtyTick, loadFromImport, setChart, mutateActiveLevel } from './lib/state/chartStore';
-  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection, selectMany, cancelActiveDrag } from './lib/state/editorStore';
+  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection, selectMany, cancelActiveDrag, setAudioReady } from './lib/state/editorStore';
   import { get } from 'svelte/store';
   import { undo, redo, pushHistory, clearHistory } from './lib/state/history';
   import { copySelection, pasteAtPlayhead } from './lib/state/clipboard';
@@ -45,16 +45,21 @@
     if (bytes.byteLength === 0) {
       transport.unload();
       durationSec = 0;
+      setAudioReady(false);
       return;
     }
     try {
       await transport.load(bytes);
       durationSec = transport.duration();
+      // transport.isLoaded() isn't reactive; mirror it into editorStore for UI that needs to
+      // react to audio availability (e.g. the Detect BPM button).
+      setAudioReady(true);
     } catch (err: any) {
       console.error('audio decode failed', err);
       alert(`Audio decode failed: ${err?.message ?? err}\n\nNote: Safari does not decode .ogg Vorbis natively. Use Chrome or Firefox.`);
       transport.unload();
       durationSec = 0;
+      setAudioReady(false);
     }
   }
 
@@ -155,6 +160,7 @@
         if (transport.isLoaded()) {
           transport.unload();
           durationSec = 0;
+          setAudioReady(false);
         }
         lastAudioKey = '';
         return;
@@ -187,6 +193,7 @@
     transport.unload();
     playbackFx.flush();
     durationSec = 0;
+    setAudioReady(false);
   }
 
   function syncPlayheadToAudioFromTick(): void {

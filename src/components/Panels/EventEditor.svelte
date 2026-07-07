@@ -3,6 +3,8 @@
   import { editor } from '../../lib/state/editorStore';
   import { pushHistory } from '../../lib/state/history';
   import { snapTick } from '../../lib/timing/snap';
+  import { transport } from '../../lib/audio/engine';
+  import { detectBpm, type BpmDetectResult } from '../../lib/audio/bpmDetect';
   import type { BpmEvent, TimeSignatureEvent, PhaseEvent, Marker, LevelJson } from '../../lib/model/level';
 
   type Tab = 'bpm' | 'ts' | 'phase' | 'markers';
@@ -11,6 +13,44 @@
   // Tick value captured when a Tick input gains focus, used to revert a colliding edit at commit.
   // Only one input can be focused at a time, so a single slot shared by all rows/tabs suffices.
   let tickBeforeEdit = $state<number | null>(null);
+
+  // Detect BPM (BPM tab): analyze the loaded audio and offer the estimate for InitBpm.
+  let detectState = $state<'idle' | 'busy' | 'done' | 'error'>('idle');
+  let detectResult = $state<BpmDetectResult | null>(null);
+  let detectError = $state('');
+
+  function confidenceLabel(c: number): string {
+    if (c >= 0.5) return 'high confidence';
+    if (c >= 0.25) return 'medium confidence';
+    return 'low confidence — verify by ear';
+  }
+
+  async function runDetectBpm() {
+    const buf = transport.getAudioBuffer();
+    if (!buf || detectState === 'busy') return;
+    detectState = 'busy';
+    detectResult = null;
+    try {
+      const res = await detectBpm(buf);
+      if (!res) {
+        detectError = 'Could not detect a steady tempo in this audio.';
+        detectState = 'error';
+        return;
+      }
+      detectResult = res;
+      detectState = 'done';
+    } catch (err: any) {
+      detectError = `Detection failed: ${err?.message ?? err}`;
+      detectState = 'error';
+    }
+  }
+
+  function applyDetectedBpm() {
+    const lvl = $activeLevel;
+    if (!lvl || !detectResult) return;
+    pushHistory();
+    patchActiveLevel({ InitBpm: { ...lvl.InitBpm, Bpm: detectResult.bpm } });
+  }
 
   function spawnTick(lvl: LevelJson): number {
     const t = $editor.playheadTick;
@@ -314,6 +354,25 @@
       </tbody>
     </table>
     <button class="add" onclick={addBpm}>+ BPM change</button>
+    <div class="detect">
+      <button
+        class="add"
+        onclick={runDetectBpm}
+        disabled={detectState === 'busy' || !$editor.audioReady}
+        title={$editor.audioReady ? 'Estimate the song tempo from the loaded audio' : 'Load audio first'}
+      >
+        {detectState === 'busy' ? 'Analyzing…' : 'Detect BPM'}
+      </button>
+      {#if detectState === 'done' && detectResult}
+        <div class="detect-result">
+          <span class="mono">≈ {detectResult.bpm} BPM</span>
+          <span class="conf">{confidenceLabel(detectResult.confidence)}</span>
+          <button class="mini" onclick={applyDetectedBpm} title="Set the initial BPM to this estimate">Apply</button>
+        </div>
+      {:else if detectState === 'error'}
+        <div class="detect-error">{detectError}</div>
+      {/if}
+    </div>
   {:else if tab === 'ts'}
     <table class="ev">
       <thead><tr><th>Tick</th><th>Num</th><th>Den</th><th></th></tr></thead>
@@ -547,5 +606,32 @@
   }
   .add:hover {
     background: var(--bg-3);
+  }
+  .add:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .detect {
+    margin-top: var(--sp-2);
+    padding-top: var(--sp-2);
+    border-top: var(--hairline-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .detect-result {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--fg);
+  }
+  .detect-result .conf {
+    color: var(--fg-mute);
+    font-size: 10px;
+  }
+  .detect-error {
+    color: var(--error);
+    font-size: 10px;
   }
 </style>
