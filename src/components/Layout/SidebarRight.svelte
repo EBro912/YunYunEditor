@@ -1,6 +1,7 @@
 <script lang="ts">
   import NotePalette from '../Panels/NotePalette.svelte';
   import NoteProperties from '../Panels/NoteProperties.svelte';
+  import NoteCountsPanel from '../Panels/NoteCountsPanel.svelte';
   import EventEditor from '../Panels/EventEditor.svelte';
   import HistoryActions from '../Panels/HistoryActions.svelte';
   import OptionsPanel from '../Panels/OptionsPanel.svelte';
@@ -33,6 +34,12 @@
     <PanelHeader title="Selection" panelId="selection" />
     {#if !isCollapsed('selection')}
       <div id="panel-selection"><NoteProperties /></div>
+    {/if}
+  </section>
+  <section class="panel" class:collapsed={isCollapsed('counts')}>
+    <PanelHeader title="Note Counts" panelId="counts" />
+    {#if !isCollapsed('counts')}
+      <div id="panel-counts"><NoteCountsPanel /></div>
     {/if}
   </section>
   <section class="panel" class:grow={!isCollapsed('events')} class:collapsed={isCollapsed('events')}>

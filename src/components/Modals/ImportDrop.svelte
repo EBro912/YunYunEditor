@@ -9,6 +9,8 @@
   import { isOggFilename, checkOggSize } from '../../lib/audio/decode';
   import { clearHistory } from '../../lib/state/history';
   import { SUPPORTED_LEVELS } from '../../lib/model/level';
+  import { dedupeStackedNotes } from '../../lib/model/occupancy';
+  import { editor } from '../../lib/state/editorStore';
 
   let dragOver = $state(false);
   // dragenter/dragleave bubble for every nested element transition; track depth so the overlay
@@ -31,6 +33,22 @@
   async function handleZip(file: File) {
     try {
       const mod = await parseZip(file);
+      // Third-party or hand-edited charts can ship pre-stacked notes that overlap invisibly in
+      // the editor and in-game. Clean them at the boundary and tell the user — but only when
+      // "Prevent duplicate notes" is on: with the toggle off, stacks are a deliberate choice and
+      // stripping them here would silently destroy the user's own chart on re-import.
+      if (get(editor).preventDuplicates) {
+        for (const [path, lvl] of mod.levels) {
+          const { level, removed } = dedupeStackedNotes(lvl);
+          if (removed > 0) {
+            mod.levels.set(path, level);
+            mod.warnings.push({
+              severity: 'warning',
+              message: `${path}: removed ${removed} stacked duplicate note(s) sharing a Tick/Lane`,
+            });
+          }
+        }
+      }
       // Reject oversized audio at the boundary — IndexedDB writes would still succeed, but the
       // subsequent decode would fail anyway and we'd be carrying multi-MB bytes around for nothing.
       checkOggSize(mod.audio.bytes.byteLength);
@@ -49,6 +67,11 @@
       clearHistory();
       if (mod.warnings.length > 0) {
         console.warn('import warnings:', mod.warnings);
+        // Surface them too — console-only warnings are invisible to most users (dropped BPM
+        // events, missing level files, and deduped stacks all silently alter the chart).
+        const shown = mod.warnings.slice(0, 8).map((w) => `• ${w.message}`);
+        const extra = mod.warnings.length - shown.length;
+        alert(`Imported with warnings:\n${shown.join('\n')}${extra > 0 ? `\n…and ${extra} more (see console)` : ''}`);
       }
     } catch (err: any) {
       alert(`Import failed: ${err?.message ?? err}`);

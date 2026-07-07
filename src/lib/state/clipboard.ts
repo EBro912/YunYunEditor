@@ -6,6 +6,7 @@ import { chart, mutateActiveLevel } from './chartStore';
 import { editor } from './editorStore';
 import { pushHistory } from './history';
 import { LANE_RANGE, newId, type SingleNote, type HoldNote, type RushNote } from '../model/notes';
+import { occupiedCells, anyCollision, type Candidate } from '../model/occupancy';
 import { transport } from '../audio/engine';
 import { buildTempoMap, secondsToTick } from '../timing/ticks';
 
@@ -65,33 +66,59 @@ export function pasteAtPlayhead(): boolean {
   const c = get(chart);
   const path = c.activeLevelPath;
   const lvl = path ? c.levels[path] : null;
+  if (!lvl) return false;
   const dur = transport.duration();
-  const maxTick = lvl && dur > 0
+  const maxTick = dur > 0
     ? secondsToTick(dur, buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents), lvl.ScoreOffset)
     : Number.POSITIVE_INFINITY;
 
+  // Precompute what actually fits. Entries that would start past the song end are skipped
+  // outright — clamping them (the old behavior) pinned every overflowing note onto the same
+  // final tick, stacking them, and collapsed hold/rush durations to 0, which exported
+  // invisibly broken notes. Durations still clamp to the song end but never below 1 tick.
+  interface PasteTarget { kind: ClipboardEntry['kind']; tick: number; lane: number; duration: number }
+  const targets: PasteTarget[] = [];
+  for (const e of clipboard) {
+    const tick = Math.max(0, baseTick + e.relTick);
+    if (tick > maxTick) continue;
+    if (e.kind === 'single') {
+      targets.push({ kind: e.kind, tick, lane: clampLane(e.Lane, LANE_RANGE.max), duration: 0 });
+    } else {
+      const duration = Math.min(e.Duration, maxTick - tick);
+      if (duration < 1) continue;
+      // Rush spans Lane and Lane+1, so clamp the left lane to max-1 to keep both halves visible.
+      const laneMax = e.kind === 'rush' ? LANE_RANGE.max - 1 : LANE_RANGE.max;
+      targets.push({ kind: e.kind, tick, lane: clampLane(e.Lane, laneMax), duration });
+    }
+  }
+  if (targets.length === 0) return false;
+
+  // Same rule as placement and drag-move: pasting onto occupied cells would stack notes, so
+  // block the whole paste. Pasted notes are all new — no id exclusions. anyCollision also
+  // catches two clipboard entries landing on the same cell.
+  if (get(editor).preventDuplicates) {
+    const candidates: Candidate[] = targets.map((t) => ({ Tick: t.tick, Lane: t.lane, kind: t.kind }));
+    if (anyCollision(candidates, occupiedCells(lvl))) return false;
+  }
+
   pushHistory();
   const newIds = new Set<string>();
-  mutateActiveLevel((lvl) => {
+  mutateActiveLevel((cur) => {
     const next = {
-      ...lvl,
-      SingleNotes: lvl.SingleNotes.slice(),
-      HoldNotes: lvl.HoldNotes.slice(),
-      RushNotes: lvl.RushNotes.slice(),
+      ...cur,
+      SingleNotes: cur.SingleNotes.slice(),
+      HoldNotes: cur.HoldNotes.slice(),
+      RushNotes: cur.RushNotes.slice(),
     };
-    for (const e of clipboard) {
+    for (const t of targets) {
       const id = newId();
       newIds.add(id);
-      const tick = Math.max(0, Math.min(maxTick, baseTick + e.relTick));
-      if (e.kind === 'single') {
-        next.SingleNotes.push({ id, Tick: tick, Lane: clampLane(e.Lane, LANE_RANGE.max), Type: 0 } as SingleNote);
-      } else if (e.kind === 'hold') {
-        const duration = Math.max(0, Math.min(e.Duration, maxTick - tick));
-        next.HoldNotes.push({ id, Tick: tick, Lane: clampLane(e.Lane, LANE_RANGE.max), Type: 0, Duration: duration } as HoldNote);
+      if (t.kind === 'single') {
+        next.SingleNotes.push({ id, Tick: t.tick, Lane: t.lane, Type: 0 } as SingleNote);
+      } else if (t.kind === 'hold') {
+        next.HoldNotes.push({ id, Tick: t.tick, Lane: t.lane, Type: 0, Duration: t.duration } as HoldNote);
       } else {
-        // Rush spans Lane and Lane+1, so clamp the left lane to max-1 to keep both halves visible.
-        const duration = Math.max(0, Math.min(e.Duration, maxTick - tick));
-        next.RushNotes.push({ id, Tick: tick, Lane: clampLane(e.Lane, LANE_RANGE.max - 1), Type: 0, Duration: duration } as RushNote);
+        next.RushNotes.push({ id, Tick: t.tick, Lane: t.lane, Type: 0, Duration: t.duration } as RushNote);
       }
     }
     return next;

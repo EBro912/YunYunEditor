@@ -12,7 +12,7 @@
   import KeybindsDialog from './components/Modals/KeybindsDialog.svelte';
 
   import { chart, activeLevel, dirtyTick, loadFromImport, setChart, mutateActiveLevel } from './lib/state/chartStore';
-  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection } from './lib/state/editorStore';
+  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection, selectMany, cancelActiveDrag, setAudioReady } from './lib/state/editorStore';
   import { get } from 'svelte/store';
   import { undo, redo, pushHistory, clearHistory } from './lib/state/history';
   import { copySelection, pasteAtPlayhead } from './lib/state/clipboard';
@@ -26,8 +26,8 @@
   import { playbackFx } from './lib/audio/playbackFx';
   import { buildTempoMap, secondsToTick, tickToSeconds } from './lib/timing/ticks';
   import { SNAP_DIVISIONS, snapTick, type SnapDivision } from './lib/timing/snap';
-  import { mirrorLane, newId, type HoldNote, type RushNote, type SingleNote } from './lib/model/notes';
-  import type { LevelJson } from './lib/model/level';
+  import { mirrorLane, newId, type SingleNote } from './lib/model/notes';
+  import { occupiedCells, cellKey, shiftSelectedNotes } from './lib/model/occupancy';
 
   let exportOpen = $state(false);
   let aboutOpen = $state(false);
@@ -45,16 +45,21 @@
     if (bytes.byteLength === 0) {
       transport.unload();
       durationSec = 0;
+      setAudioReady(false);
       return;
     }
     try {
       await transport.load(bytes);
       durationSec = transport.duration();
+      // transport.isLoaded() isn't reactive; mirror it into editorStore for UI that needs to
+      // react to audio availability (e.g. the Detect BPM button).
+      setAudioReady(true);
     } catch (err: any) {
       console.error('audio decode failed', err);
       alert(`Audio decode failed: ${err?.message ?? err}\n\nNote: Safari does not decode .ogg Vorbis natively. Use Chrome or Firefox.`);
       transport.unload();
       durationSec = 0;
+      setAudioReady(false);
     }
   }
 
@@ -155,6 +160,7 @@
         if (transport.isLoaded()) {
           transport.unload();
           durationSec = 0;
+          setAudioReady(false);
         }
         lastAudioKey = '';
         return;
@@ -187,6 +193,7 @@
     transport.unload();
     playbackFx.flush();
     durationSec = 0;
+    setAudioReady(false);
   }
 
   function syncPlayheadToAudioFromTick(): void {
@@ -213,7 +220,9 @@
     if (!lvl) return;
     const map = buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents);
     transport.seek(transport.duration());
-    setPlayhead(secondsToTick(transport.duration(), map, lvl.ScoreOffset));
+    // Clamp like the other seek paths — a ScoreOffset larger than the audio duration would
+    // otherwise land the playhead on a negative tick.
+    setPlayhead(Math.max(0, secondsToTick(transport.duration(), map, lvl.ScoreOffset)));
   }
   function seekToSec(sec: number) {
     const lvl = $activeLevel;
@@ -231,18 +240,14 @@
     void num;
     const ids = new Set($editor.selection);
     if (ids.size === 0) return;
+    const lvl = $activeLevel;
+    if (!lvl) return;
     const dTick = sign * Math.round(480 / den);
+    const next = shiftSelectedNotes(lvl, ids, dTick, 0, { preventDuplicates: $editor.preventDuplicates });
+    // null = the nudge would stack notes onto occupied cells — block it entirely.
+    if (!next) return;
     pushHistory();
-    mutateActiveLevel((lvl) => {
-      const map = <T extends { id?: string; Tick: number }>(arr: T[]): T[] =>
-        arr.map((n) => (n.id && ids.has(n.id) ? { ...n, Tick: Math.max(0, n.Tick + dTick) } : n));
-      return {
-        ...lvl,
-        SingleNotes: map(lvl.SingleNotes) as SingleNote[],
-        HoldNotes: map(lvl.HoldNotes) as HoldNote[],
-        RushNotes: map(lvl.RushNotes) as RushNote[],
-      };
-    });
+    mutateActiveLevel(() => next);
   }
 
   function deleteSelection() {
@@ -269,6 +274,24 @@
 
     if (inField) {
       // Let inputs handle their own keys (incl. native undo). Only intercept truly global shortcuts below if needed.
+      return;
+    }
+
+    // Dialogs don't trap focus, so when a dialog is open but focus sits on the body, keystrokes
+    // would fall through to the global shortcuts below and edit the chart behind it (SDKL placing
+    // notes, Delete removing the selection, Space starting playback). Swallow everything except
+    // Escape, which closes the topmost dialog.
+    if (exportOpen || aboutOpen || keybindsOpen) {
+      if (e.key === 'Escape') {
+        if (keybindsOpen) keybindsOpen = false;
+        else if (aboutOpen) aboutOpen = false;
+        else exportOpen = false;
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      // No dialog open: abandon any in-progress canvas drag (marquee/move/placement).
+      cancelActiveDrag();
       return;
     }
 
@@ -306,6 +329,14 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
       e.preventDefault();
       pasteAtPlayhead();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      const lvl = $activeLevel;
+      if (lvl) {
+        selectMany([...lvl.SingleNotes, ...lvl.HoldNotes, ...lvl.RushNotes].flatMap((n) => (n.id ? [n.id] : [])));
+      }
       return;
     }
 
@@ -352,13 +383,6 @@
     return Math.round(480 / SNAP_DIVISIONS[d]);
   }
 
-  function hasNoteAt(lvl: LevelJson, tick: number, lane: number): boolean {
-    if (lvl.SingleNotes.some((n) => n.Tick === tick && n.Lane === lane)) return true;
-    if (lvl.HoldNotes.some((n) => n.Tick === tick && n.Lane === lane)) return true;
-    if (lvl.RushNotes.some((n) => n.Tick === tick && (n.Lane === lane || n.Lane + 1 === lane))) return true;
-    return false;
-  }
-
   // SDKL key handler: drop a single note at the current playhead tick in the given lane. Snaps
   // when snap is enabled, respects preventDuplicates, mirrors when mirrorPlacement is on. Matches
   // in-game keybinds so muscle memory carries over for chart authors.
@@ -369,9 +393,9 @@
       ? Math.max(0, snapTick($editor.playheadTick, lvl.InitTimeSignature, lvl.TimeSignature, $editor.snapDivision))
       : Math.max(0, $editor.playheadTick);
     const mirror = $editor.mirrorPlacement ? mirrorLane(lane) : null;
-    const blockDup = $editor.preventDuplicates;
-    const primaryBlocked = blockDup && hasNoteAt(lvl, tick, lane);
-    const mirrorBlocked = mirror != null && blockDup && hasNoteAt(lvl, tick, mirror);
+    const occupied = $editor.preventDuplicates ? occupiedCells(lvl) : null;
+    const primaryBlocked = !!occupied && occupied.has(cellKey(tick, lane));
+    const mirrorBlocked = mirror != null && !!occupied && occupied.has(cellKey(tick, mirror));
     if (primaryBlocked && (mirror == null || mirrorBlocked)) return;
     pushHistory();
     mutateActiveLevel((l) => {

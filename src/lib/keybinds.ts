@@ -21,6 +21,7 @@ export const KEYBINDS: KeybindGroup[] = [
       { keys: ['2'], action: 'Hold-note placement (drag)' },
       { keys: ['3'], action: 'Rush-note placement (drag)' },
       { keys: ['4'], action: 'Eraser' },
+      { keys: ['Shift', 'Drag'], action: 'Marquee: add to selection' },
     ],
   },
   {
@@ -38,8 +39,10 @@ export const KEYBINDS: KeybindGroup[] = [
       { keys: ['Ctrl', 'Z'], action: 'Undo' },
       { keys: ['Ctrl', 'Shift', 'Z'], action: 'Redo' },
       { keys: ['Ctrl', 'Y'], action: 'Redo (alternative)' },
+      { keys: ['Ctrl', 'A'], action: 'Select all notes' },
       { keys: ['Ctrl', 'C'], action: 'Copy selection' },
       { keys: ['Ctrl', 'V'], action: 'Paste at playhead' },
+      { keys: ['Esc'], action: 'Cancel drag / close dialog' },
       { keys: ['Delete'], action: 'Delete selection' },
       { keys: ['Backspace'], action: 'Delete selection' },
       { keys: [','], action: 'Nudge selection −1 snap unit' },

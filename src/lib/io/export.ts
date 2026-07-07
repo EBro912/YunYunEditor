@@ -12,6 +12,8 @@ export interface ExportInput {
   // Optional cosmetic asset — null when the song has no Icon.
   icon: { filename: string; bytes: ArrayBuffer } | null;
   modFolderName: string;
+  // When provided, validation warns about notes that start after the audio ends.
+  audioDurationSec?: number;
 }
 
 export interface ExportResult {
@@ -26,7 +28,9 @@ export interface ExportError {
 }
 
 export async function buildZip(input: ExportInput): Promise<ExportResult | ExportError> {
-  const issues = validateForExport(input.song, input.levels, input.audio !== null);
+  const issues = validateForExport(input.song, input.levels, input.audio !== null, {
+    audioDurationSec: input.audioDurationSec,
+  });
   const errors = issues.filter((i) => i.severity === 'error');
   if (errors.length > 0) return { ok: false, issues };
 

@@ -5,6 +5,7 @@
   import { getImage } from '../../lib/storage/imageStore';
   import { CURRENT_ID } from '../../lib/storage/drafts';
   import { validateForExport, type ValidationIssue } from '../../lib/io/validate';
+  import { transport } from '../../lib/audio/engine';
 
   interface Props {
     open: boolean;
@@ -19,7 +20,9 @@
   $effect(() => {
     if (open) {
       folderName = sanitizeFolderName($chart.song.ID || 'mod');
-      lastIssues = validateForExport($chart.song, new Map(Object.entries($chart.levels)), true);
+      lastIssues = validateForExport($chart.song, new Map(Object.entries($chart.levels)), true, {
+        audioDurationSec: transport.duration(),
+      });
     }
   });
 
@@ -34,6 +37,7 @@
         audio: audio ? { filename: audio.filename, bytes: audio.bytes } : null,
         icon: icon ? { filename: icon.filename, bytes: icon.bytes } : null,
         modFolderName: sanitizeFolderName(folderName),
+        audioDurationSec: transport.duration(),
       });
       if (!result.ok) {
         lastIssues = result.issues;
@@ -66,6 +70,7 @@
   }
 
   const errors = $derived(lastIssues.filter((i) => i.severity === 'error'));
+  const warnings = $derived(lastIssues.filter((i) => i.severity === 'warning'));
   const uniqueLevelPaths = $derived.by(() => {
     const seen = new Set<string>();
     const out: string[] = [];
@@ -111,6 +116,17 @@
             <ul>
               {#each errors as e}
                 <li>{e.message}</li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+
+        {#if warnings.length > 0}
+          <div class="warnings">
+            <strong>Warnings — export still allowed:</strong>
+            <ul>
+              {#each warnings as w}
+                <li>{w.message}</li>
               {/each}
             </ul>
           </div>
@@ -245,6 +261,19 @@
     color: var(--error);
   }
   .errors ul {
+    margin: 4px 0 0;
+    padding-left: var(--sp-3);
+    color: var(--fg);
+  }
+  .warnings {
+    background: rgba(255, 180, 84, 0.08);
+    border: 1px solid #ffb454;
+    padding: var(--sp-2);
+    border-radius: 2px;
+    font-size: 11px;
+    color: #ffb454;
+  }
+  .warnings ul {
     margin: 4px 0 0;
     padding-left: var(--sp-3);
     color: var(--fg);

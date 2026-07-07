@@ -42,6 +42,14 @@ export function readDraft(id: string): DraftChart | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as DraftChart;
+    // mostRecentTsTick() and the bar-line walker assume timing event arrays are sorted by Tick.
+    // A draft autosaved mid-edit (before the blur-time sort in EventEditor) or hand-edited
+    // localStorage may not be — sort defensively on read, same as zip import does.
+    for (const lvl of Object.values(parsed.levels ?? {})) {
+      lvl.BpmChangeEvents?.sort((a, b) => a.Tick - b.Tick);
+      lvl.TimeSignature?.sort((a, b) => a.Tick - b.Tick);
+      lvl.PhaseChangeEvents?.sort((a, b) => a.Tick - b.Tick);
+    }
     // Drafts/current autosaves written before loader 0.4.1 carry no ListArtist/Icon. Normalize
     // here (same coercion as zip import) so a revived draft can't export a song.json missing a
     // field the loader rejects.
