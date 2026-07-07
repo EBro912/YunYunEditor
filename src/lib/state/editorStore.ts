@@ -181,6 +181,10 @@ export function selectToggle(id: string): void {
   });
 }
 
+export function selectMany(ids: Iterable<string>): void {
+  editor.update((s) => ({ ...s, selection: new Set(ids) }));
+}
+
 export function clearSelection(): void {
   editor.update((s) => ({ ...s, selection: new Set() }));
 }

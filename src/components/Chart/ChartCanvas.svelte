@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { chart, activeLevel, mutateActiveLevel } from '../../lib/state/chartStore';
-  import { editor, setPlayhead, setZoom, selectOnly, selectToggle, clearSelection, dragCancelTick } from '../../lib/state/editorStore';
+  import { editor, setPlayhead, setZoom, selectOnly, selectToggle, selectMany, dragCancelTick } from '../../lib/state/editorStore';
   import { buildTempoMap, tickToSeconds, secondsToTick } from '../../lib/timing/ticks';
   import { snapTick } from '../../lib/timing/snap';
   import { LANE_RANGE, newId, mirrorLane, type SingleNote, type HoldNote, type RushNote } from '../../lib/model/notes';
@@ -9,7 +9,7 @@
   import { pushHistory } from '../../lib/state/history';
   import { transport } from '../../lib/audio/engine';
   import { buildWaveformPeaks, type WaveformData } from '../../lib/audio/waveform';
-  import { draw, hitTest, pickCell, tickToY, laneToX, type Viewport, type DrawState } from './NoteRenderer';
+  import { draw, hitTest, pickCell, tickToY, laneToX, notesInRect, COLORS, type Viewport, type DrawState } from './NoteRenderer';
 
   // Peaks are expensive to compute but stable for a given decoded buffer, so cache per buffer.
   // A WeakMap lets the data go when the AudioBuffer is replaced (new import / unload).
@@ -42,10 +42,11 @@
   let heightCss = $state(0);
   let dpr = $state(1);
 
-  // Drag state for hold/rush placement and note moving.
+  // Drag state for hold/rush placement, note moving, and marquee (box) selection.
   type DragState =
     | { kind: 'place'; toolKind: 'hold' | 'rush'; lane: number; startTick: number; currentTick: number }
-    | { kind: 'move'; ids: Set<string>; startCellTick: number; startCellLane: number; currentTick: number; currentLane: number };
+    | { kind: 'move'; ids: Set<string>; startCellTick: number; startCellLane: number; currentTick: number; currentLane: number }
+    | { kind: 'marquee'; additive: boolean; startX: number; startY: number; currentX: number; currentY: number; baseSelection: Set<string> };
   let drag = $state<DragState | null>(null);
 
   // Abandon the live drag when undo/redo or Escape fires (see cancelActiveDrag in editorStore) —
@@ -125,6 +126,18 @@
 
   function drawDragOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, state: DrawState) {
     if (!drag) return;
+    if (drag.kind === 'marquee') {
+      const x = Math.min(drag.startX, drag.currentX);
+      const y = Math.min(drag.startY, drag.currentY);
+      const w = Math.abs(drag.currentX - drag.startX);
+      const h = Math.abs(drag.currentY - drag.startY);
+      ctx.fillStyle = 'rgba(106, 169, 255, 0.12)';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = COLORS.selectionRing;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w), Math.max(1, h));
+      return;
+    }
     if (drag.kind === 'place') {
       const tickFrom = Math.min(drag.startTick, drag.currentTick);
       const tickTo = Math.max(drag.startTick, drag.currentTick);
@@ -256,7 +269,18 @@
         return;
       }
       if (tool === 'select') {
-        clearSelection();
+        // Begin a marquee (box select) from empty space. Selection is applied at mouseup, so a
+        // no-drag click boxes nothing and clears the selection — same as the old click-to-clear.
+        // Shift keeps the existing selection and adds the boxed notes to it.
+        drag = {
+          kind: 'marquee',
+          additive: e.shiftKey,
+          startX: x,
+          startY: y,
+          currentX: x,
+          currentY: y,
+          baseSelection: e.shiftKey ? new Set($editor.selection) : new Set<string>(),
+        };
         return;
       }
     }
@@ -302,6 +326,11 @@
 
   function onMouseMove(e: MouseEvent) {
     if (!drag) return;
+    if (drag.kind === 'marquee') {
+      const { x, y } = eventXY(e);
+      drag = { ...drag, currentX: x, currentY: y };
+      return;
+    }
     const state = buildState();
     if (!state) return;
     const playheadSec = tickToSeconds($editor.playheadTick, state.tempoMap, state.level.ScoreOffset);
@@ -320,6 +349,20 @@
 
   function onMouseUp() {
     if (!drag) return;
+    if (drag.kind === 'marquee') {
+      // Selection is computed once, at release, against the live viewport: if playback scrolled
+      // during the drag, the rectangle stayed fixed on screen and whatever sits under it now is
+      // what gets selected.
+      const state = buildState();
+      if (state) {
+        const playheadSec = tickToSeconds($editor.playheadTick, state.tempoMap, state.level.ScoreOffset);
+        const vp = buildViewport(playheadSec);
+        const hits = notesInRect(drag.startX, drag.startY, drag.currentX, drag.currentY, vp, state);
+        selectMany(drag.additive ? [...drag.baseSelection, ...hits] : hits);
+      }
+      drag = null;
+      return;
+    }
     if (drag.kind === 'place') {
       const tickFrom = Math.min(drag.startTick, drag.currentTick);
       const tickTo = Math.max(drag.startTick, drag.currentTick);

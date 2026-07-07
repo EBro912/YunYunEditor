@@ -12,7 +12,7 @@
   import KeybindsDialog from './components/Modals/KeybindsDialog.svelte';
 
   import { chart, activeLevel, dirtyTick, loadFromImport, setChart, mutateActiveLevel } from './lib/state/chartStore';
-  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection, cancelActiveDrag } from './lib/state/editorStore';
+  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection, selectMany, cancelActiveDrag } from './lib/state/editorStore';
   import { get } from 'svelte/store';
   import { undo, redo, pushHistory, clearHistory } from './lib/state/history';
   import { copySelection, pasteAtPlayhead } from './lib/state/clipboard';
@@ -322,6 +322,14 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
       e.preventDefault();
       pasteAtPlayhead();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      const lvl = $activeLevel;
+      if (lvl) {
+        selectMany([...lvl.SingleNotes, ...lvl.HoldNotes, ...lvl.RushNotes].flatMap((n) => (n.id ? [n.id] : [])));
+      }
       return;
     }
 

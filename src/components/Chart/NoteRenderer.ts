@@ -400,6 +400,52 @@ export function hitTest(x: number, y: number, vp: Viewport, state: DrawState): H
   return null;
 }
 
+// Box-select in canvas space: ids of all notes whose hitTest footprint intersects the rect.
+// Same per-kind geometry as hitTest above — single: one lane cell around the head; hold: the
+// head-to-tail y-span in its lane; rush: double lane width across its span. Corner order is
+// free; the rect is normalized here.
+export function notesInRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  vp: Viewport,
+  state: DrawState,
+): string[] {
+  const { level, tempoMap } = state;
+  const halfH = NOTE_HEIGHT / 2 + 2;
+  const left = Math.min(x1, x2);
+  const right = Math.max(x1, x2);
+  const top = Math.min(y1, y2);
+  const bottom = Math.max(y1, y2);
+  const overlaps = (nl: number, nr: number, nt: number, nb: number): boolean =>
+    nl < right && nr > left && nt < bottom && nb > top;
+
+  const ids: string[] = [];
+  for (const n of level.SingleNotes) {
+    if (!n.id) continue;
+    const px = laneToX(n.Lane, vp);
+    const py = tickToY(n.Tick, vp, tempoMap, level.ScoreOffset);
+    if (overlaps(px, px + vp.laneWidth, py - halfH, py + halfH)) ids.push(n.id);
+  }
+  for (const n of level.HoldNotes) {
+    if (!n.id) continue;
+    const px = laneToX(n.Lane, vp);
+    const py1 = tickToY(n.Tick, vp, tempoMap, level.ScoreOffset);
+    const py2 = tickToY(n.Tick + n.Duration, vp, tempoMap, level.ScoreOffset);
+    if (overlaps(px, px + vp.laneWidth, Math.min(py1, py2) - halfH, Math.max(py1, py2) + halfH)) ids.push(n.id);
+  }
+  for (const n of level.RushNotes) {
+    if (!n.id) continue;
+    const pxL = laneToX(n.Lane, vp);
+    const pxR = laneToX(n.Lane + 2, vp);
+    const py1 = tickToY(n.Tick, vp, tempoMap, level.ScoreOffset);
+    const py2 = tickToY(n.Tick + n.Duration, vp, tempoMap, level.ScoreOffset);
+    if (overlaps(pxL, pxR, Math.min(py1, py2) - halfH, Math.max(py1, py2) + halfH)) ids.push(n.id);
+  }
+  return ids;
+}
+
 // Convert canvas-space (x, y) to (lane, tick). lane is clamped to LANE_RANGE; tick is unrounded (caller snaps).
 // Inverse of secondsToY: sec = playheadSec - (y - playheadY) / pps.
 export function pickCell(x: number, y: number, vp: Viewport, state: DrawState): { lane: number; tick: number } {
