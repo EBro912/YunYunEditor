@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { chart, updateSong } from '../../lib/state/chartStore';
   import { pushHistory } from '../../lib/state/history';
   import { putImage, getImage, deleteImage } from '../../lib/storage/imageStore';
@@ -13,29 +14,36 @@
   // audio), so the preview is rebuilt from there whenever song.Icon changes — including a draft
   // load that swaps IDB out from under us without remounting this panel.
   let iconUrl = $state<string | null>(null);
+  // filename::byteLength of the currently previewed bytes (same dedupe key as App's audio
+  // rehydrate). The $effect below re-runs on EVERY chart store emission — each note edit — so
+  // without this the <img> would be torn down and rebuilt per edit, flickering and making the
+  // sidebar sections below it jump while the image is gone.
+  let lastIconKey = '';
+  // Guards overlapping refreshes: only the newest IDB read may commit its result.
+  let refreshToken = 0;
 
   async function refreshIconPreview(): Promise<void> {
+    const token = ++refreshToken;
     const stored = await getImage(CURRENT_ID).catch(() => undefined);
-    if (iconUrl) {
-      URL.revokeObjectURL(iconUrl);
-      iconUrl = null;
-    }
-    if (stored) {
-      iconUrl = URL.createObjectURL(new Blob([stored.bytes], { type: stored.mime }));
-    }
+    if (token !== refreshToken) return;
+    const key = stored ? `${stored.filename}::${stored.bytes.byteLength}` : '';
+    if (key === lastIconKey) return;
+    lastIconKey = key;
+    const next = stored ? URL.createObjectURL(new Blob([stored.bytes], { type: stored.mime })) : null;
+    // Swap before revoking so the <img> never sees a dead URL.
+    const prev = iconUrl;
+    iconUrl = next;
+    if (prev) URL.revokeObjectURL(prev);
   }
 
   $effect(() => {
-    // Re-run on pick/remove/draft-load (all change song.Icon). Revoke on teardown so the URL
-    // doesn't leak across re-runs or unmount.
+    // Re-run on pick/remove/draft-load (all change song.Icon or the stored bytes).
     void $chart.song.Icon;
     void refreshIconPreview();
-    return () => {
-      if (iconUrl) {
-        URL.revokeObjectURL(iconUrl);
-        iconUrl = null;
-      }
-    };
+  });
+
+  onDestroy(() => {
+    if (iconUrl) URL.revokeObjectURL(iconUrl);
   });
 
   function isImageFilename(name: string): boolean {

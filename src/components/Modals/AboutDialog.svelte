@@ -27,7 +27,9 @@
         'Fixed undo during a drag corrupting the chart, and clicking into a field wiping the redo stack.',
         "Fixed editing a BPM or Time Signature event's Tick onto another event silently disabling it.",
         'Fixed imported charts with invalid BPM values rendering a blank canvas.',
+        'Fixed the song icon preview flickering (and the panels below it jumping) while editing notes.',
         'Autosave now warns instead of silently stopping when browser storage is full.',
+        'Hit sounds are much quieter overall — the volume slider now scales within a more reasonable ceiling.',
       ],
     },
     {

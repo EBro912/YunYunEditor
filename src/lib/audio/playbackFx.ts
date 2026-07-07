@@ -28,6 +28,10 @@ export interface PumpConfig {
 const LOOKAHEAD = 0.12;
 // Hard cap on beats/notes enumerated per pump so a degenerate tempo map can't hang the frame.
 const MAX_EVENTS = 512;
+// The bundled in-game hit samples (SE_06/SE_07) are mastered hot — even 25% on the slider was
+// loud over typical music. Trim the whole hit-sound channel so the slider's 100% lands at a
+// usable ceiling; the user-facing value stays a plain 0..1 fraction of that ceiling.
+const HIT_SOUND_TRIM = 0.4;
 
 class PlaybackFx {
   private lastEpoch = -1;
@@ -199,7 +203,7 @@ class PlaybackFx {
     if (!bufs) return;
     const { level, tempoMap } = cfg;
     const off = level.ScoreOffset;
-    const vol = cfg.hitSoundVolume;
+    const vol = cfg.hitSoundVolume * HIT_SOUND_TRIM;
 
     const inWindow = (songSec: number) =>
       (inclusiveLo ? songSec >= loSong : songSec > loSong) && songSec <= hiSong;
