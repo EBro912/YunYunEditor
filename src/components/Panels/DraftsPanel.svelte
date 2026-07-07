@@ -36,26 +36,20 @@
     const name = nameField.trim() || `Draft ${drafts.length + 1}`;
     const id = newDraftId();
     const c = $chart;
-    // Copy audio FIRST. If the audio write fails we don't want a draft entry pointing at missing
-    // bytes — bail before writing chart metadata. On success the draft is fully populated.
+    // Copy audio first so a draft entry can never point at missing bytes, then icon, chart body,
+    // and index entry. Any failure rolls back everything already written under this id — a
+    // partial save would otherwise orphan multi-MB audio/icon blobs in IndexedDB (or a chart
+    // body in localStorage) that no panel lists and no UI can reclaim. deleteDraft removes chart
+    // key, index entry, audio, and image, and is a no-op for keys that were never written, so
+    // it's safe regardless of which step failed.
     try {
       const cur = await getAudio(CURRENT_ID);
       if (cur) await putAudio({ ...cur, id });
-      // Icon bytes follow the same rule — copy alongside audio so the draft is self-contained.
       const curIcon = await getImage(CURRENT_ID);
       if (curIcon) await putImage({ ...curIcon, id });
-    } catch (err: any) {
-      alert(`Save draft failed (audio): ${err?.message ?? err}`);
-      return;
-    }
-    try {
       writeDraft(id, { song: c.song, levels: c.levels });
       upsertDraftMeta({ id, name, updatedAt: Date.now(), songId: c.song.ID });
     } catch (err: any) {
-      // Roll back everything written under this id. writeDraft may have already persisted the
-      // body before upsertDraftMeta threw — without this the body would orphan in localStorage,
-      // unlisted in the panel and unrecoverable through the UI. deleteDraft is a no-op for keys
-      // that were never written, so it's safe regardless of which step failed.
       await deleteDraft(id).catch(() => undefined);
       alert(`Save draft failed: ${err?.message ?? err}`);
       return;

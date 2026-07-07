@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { chart, activeLevel, mutateActiveLevel } from '../../lib/state/chartStore';
-  import { editor, setPlayhead, setZoom, selectOnly, selectToggle, clearSelection } from '../../lib/state/editorStore';
+  import { editor, setPlayhead, setZoom, selectOnly, selectToggle, clearSelection, dragCancelTick } from '../../lib/state/editorStore';
   import { buildTempoMap, tickToSeconds, secondsToTick } from '../../lib/timing/ticks';
   import { snapTick } from '../../lib/timing/snap';
   import { LANE_RANGE, newId, mirrorLane, type SingleNote, type HoldNote, type RushNote } from '../../lib/model/notes';
@@ -47,6 +47,14 @@
     | { kind: 'place'; toolKind: 'hold' | 'rush'; lane: number; startTick: number; currentTick: number }
     | { kind: 'move'; ids: Set<string>; startCellTick: number; startCellLane: number; currentTick: number; currentLane: number };
   let drag = $state<DragState | null>(null);
+
+  // Abandon the live drag when undo/redo or Escape fires (see cancelActiveDrag in editorStore) —
+  // a drag's ids and tick deltas were computed against a chart that no longer exists after
+  // time-travel, so committing it on mouseup would corrupt the restored state.
+  $effect(() => {
+    void $dragCancelTick;
+    drag = null;
+  });
 
   function resize() {
     if (!canvasEl || !containerEl) return;

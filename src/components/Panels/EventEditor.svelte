@@ -8,6 +8,10 @@
   type Tab = 'bpm' | 'ts' | 'phase' | 'markers';
   let tab = $state<Tab>('bpm');
 
+  // Tick value captured when a Tick input gains focus, used to revert a colliding edit at commit.
+  // Only one input can be focused at a time, so a single slot shared by all rows/tabs suffices.
+  let tickBeforeEdit = $state<number | null>(null);
+
   function spawnTick(lvl: LevelJson): number {
     const t = $editor.playheadTick;
     if (!$editor.snapEnabled) return Math.max(0, t);
@@ -155,6 +159,24 @@
     const arr = lvl.BpmChangeEvents.slice().sort((a, b) => a.Tick - b.Tick);
     patchActiveLevel({ BpmChangeEvents: arr });
   }
+  // Editing a row's Tick onto another event of the same kind (or the init row) silently voids
+  // it: buildTempoMap drops any event with `ev.Tick <= prevTick`, so the row keeps displaying
+  // its value but stops affecting timing. The add buttons already reject these ticks — enforce
+  // the same rule when an existing row's Tick is edited. Validate at commit (onchange), not per
+  // keystroke: typing "1200" transits "1", which may collide even though the final value doesn't.
+  function commitBpmTick(idx: number) {
+    const lvl = $activeLevel;
+    if (!lvl) return;
+    const tick = lvl.BpmChangeEvents[idx]?.Tick ?? 0;
+    if (tick === lvl.InitBpm.Tick) {
+      alert(`Tick ${tick} is the init BPM row — edit its value directly instead.`);
+      patchBpmAt(idx, 'Tick', tickBeforeEdit ?? 0);
+    } else if (lvl.BpmChangeEvents.some((e, j) => j !== idx && e.Tick === tick)) {
+      alert(`A BPM change already exists at tick ${tick}.`);
+      patchBpmAt(idx, 'Tick', tickBeforeEdit ?? 0);
+    }
+    commitBpmSort();
+  }
   function deleteBpmAt(idx: number) {
     const lvl = $activeLevel;
     if (!lvl) return;
@@ -181,6 +203,20 @@
     const arr = lvl.TimeSignature.slice().sort((a, b) => a.Tick - b.Tick);
     patchActiveLevel({ TimeSignature: arr });
   }
+  // Same collision rule as commitBpmTick — see the comment there.
+  function commitTsTick(idx: number) {
+    const lvl = $activeLevel;
+    if (!lvl) return;
+    const tick = lvl.TimeSignature[idx]?.Tick ?? 0;
+    if (tick === lvl.InitTimeSignature.Tick) {
+      alert(`Tick ${tick} is the init time signature row — edit its values directly instead.`);
+      patchTsAt(idx, 'Tick', tickBeforeEdit ?? 0);
+    } else if (lvl.TimeSignature.some((e, j) => j !== idx && e.Tick === tick)) {
+      alert(`A TS change already exists at tick ${tick}.`);
+      patchTsAt(idx, 'Tick', tickBeforeEdit ?? 0);
+    }
+    commitTsSort();
+  }
   function deleteTsAt(idx: number) {
     const lvl = $activeLevel;
     if (!lvl) return;
@@ -200,6 +236,17 @@
     if (!lvl) return;
     const arr = lvl.PhaseChangeEvents.slice().sort((a, b) => a.Tick - b.Tick);
     patchActiveLevel({ PhaseChangeEvents: arr });
+  }
+  // Same collision rule as commitBpmTick (phases have no init row, so siblings only).
+  function commitPhaseTick(idx: number) {
+    const lvl = $activeLevel;
+    if (!lvl) return;
+    const tick = lvl.PhaseChangeEvents[idx]?.Tick ?? 0;
+    if (lvl.PhaseChangeEvents.some((e, j) => j !== idx && e.Tick === tick)) {
+      alert(`A Phase change already exists at tick ${tick}.`);
+      patchPhaseAt(idx, tickBeforeEdit ?? 0);
+    }
+    commitPhaseSort();
   }
   function deletePhaseAt(idx: number) {
     const lvl = $activeLevel;
@@ -246,8 +293,8 @@
                 type="number"
                 min="0"
                 value={ev.Tick}
-                onfocus={() => pushHistory()}
-                onchange={commitBpmSort}
+                onfocus={() => { pushHistory(); tickBeforeEdit = ev.Tick; }}
+                onchange={() => commitBpmTick(i)}
                 oninput={(e) => patchBpmAt(i, 'Tick', toTick((e.currentTarget as HTMLInputElement).value))}
               />
             </td>
@@ -300,8 +347,8 @@
                 type="number"
                 min="0"
                 value={ev.Tick}
-                onfocus={() => pushHistory()}
-                onchange={commitTsSort}
+                onfocus={() => { pushHistory(); tickBeforeEdit = ev.Tick; }}
+                onchange={() => commitTsTick(i)}
                 oninput={(e) => patchTsAt(i, 'Tick', toTick((e.currentTarget as HTMLInputElement).value))}
               />
             </td>
@@ -340,8 +387,8 @@
                 type="number"
                 min="0"
                 value={ev.Tick}
-                onfocus={() => pushHistory()}
-                onchange={commitPhaseSort}
+                onfocus={() => { pushHistory(); tickBeforeEdit = ev.Tick; }}
+                onchange={() => commitPhaseTick(i)}
                 oninput={(e) => patchPhaseAt(i, toTick((e.currentTarget as HTMLInputElement).value))}
               />
             </td>

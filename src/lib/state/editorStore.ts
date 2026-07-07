@@ -185,6 +185,16 @@ export function clearSelection(): void {
   editor.update((s) => ({ ...s, selection: new Set() }));
 }
 
+// Bumped to tell ChartCanvas to abandon any in-progress drag. Undo/redo time-travel the chart
+// while a live drag still holds note ids and tick deltas computed against the pre-swap state;
+// committing that drag would apply a delta from dead state. A store signal (not a DOM event)
+// so non-component modules (history.ts) can fire it.
+export const dragCancelTick = writable(0);
+
+export function cancelActiveDrag(): void {
+  dragCancelTick.update((n) => n + 1);
+}
+
 export function setPlayhead(tick: number): void {
   editor.update((s) => ({ ...s, playheadTick: tick }));
 }

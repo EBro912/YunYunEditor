@@ -71,7 +71,9 @@ export async function parseZip(file: File | Blob): Promise<ImportedMod> {
       continue;
     }
     const txt = await lf.async('string');
-    const lvl = parseLevelJson(txt);
+    const parseWarnings: ValidationIssue[] = [];
+    const lvl = parseLevelJson(txt, parseWarnings);
+    warnings.push(...parseWarnings.map((w) => ({ ...w, message: `${ref.Path}: ${w.message}` })));
     levels.set(ref.Path, lvl);
     warnings.push(...validateLevelEngine(lvl, ref.Path));
   }
@@ -162,7 +164,7 @@ function asTickedNumber(v: unknown, fallbackTick: number, fallbackValue: number,
   return { Tick: tick, Value: value };
 }
 
-export function parseLevelJson(text: string): LevelJson {
+export function parseLevelJson(text: string, warnings?: ValidationIssue[]): LevelJson {
   const parsed = JSON.parse(text);
   if (!isPlainObject(parsed)) {
     throw new ImportError('level: expected a JSON object');
@@ -195,7 +197,14 @@ export function parseLevelJson(text: string): LevelJson {
     raw.InitBpm = { Tick: 0, Bpm: 120 };
   } else {
     const init = asTickedNumber(raw.InitBpm, 0, 120, 'Bpm');
-    raw.InitBpm = { Tick: init.Tick, Bpm: init.Value };
+    // A zero/negative BPM makes bpmToSpt() return Infinity, which poisons every tick↔seconds
+    // conversion with NaN — the whole canvas renders blank with no error. Same treatment as the
+    // InitTimeSignature coercion below: fall back to a sane value and keep importing.
+    if (init.Value <= 0) {
+      warnings?.push({ severity: 'warning', message: `InitBpm ${init.Value} is invalid — defaulted to 120` });
+      init.Value = 120;
+    }
+    raw.InitBpm = { Tick: Math.max(0, init.Tick), Bpm: init.Value };
   }
   if (!isPlainObject(raw.InitTimeSignature)) {
     raw.InitTimeSignature = { Tick: 0, Numerator: 4, Denominator: 4 };
@@ -205,6 +214,23 @@ export function parseLevelJson(text: string): LevelJson {
     const num = typeof ts.Numerator === 'number' && Number.isFinite(ts.Numerator) && ts.Numerator >= 1 ? ts.Numerator : 4;
     const den = typeof ts.Denominator === 'number' && Number.isFinite(ts.Denominator) && ts.Denominator >= 1 ? ts.Denominator : 4;
     raw.InitTimeSignature = { Tick: tick, Numerator: num, Denominator: den };
+  }
+  // A BPM change with a missing/zero/negative Bpm or a bad Tick corrupts the tempo map the same
+  // way a bad InitBpm does (see above) — drop invalid entries rather than let one bad event
+  // poison every conversion downstream of it.
+  {
+    const rawEvents = raw.BpmChangeEvents as unknown[];
+    const valid = rawEvents.filter(
+      (e): e is { Tick: number; Bpm: number } =>
+        isPlainObject(e) &&
+        typeof e.Tick === 'number' && Number.isFinite(e.Tick) && e.Tick >= 0 &&
+        typeof e.Bpm === 'number' && Number.isFinite(e.Bpm) && e.Bpm > 0,
+    );
+    const dropped = rawEvents.length - valid.length;
+    if (dropped > 0) {
+      warnings?.push({ severity: 'warning', message: `skipped ${dropped} BPM change event(s) with an invalid Tick or Bpm` });
+    }
+    raw.BpmChangeEvents = valid;
   }
   // mostRecentTsTick() and the bar-line walker assume timing event arrays are sorted by Tick.
   // Hand-edited or third-party files may not be — sort defensively on import.

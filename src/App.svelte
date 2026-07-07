@@ -12,7 +12,7 @@
   import KeybindsDialog from './components/Modals/KeybindsDialog.svelte';
 
   import { chart, activeLevel, dirtyTick, loadFromImport, setChart, mutateActiveLevel } from './lib/state/chartStore';
-  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection } from './lib/state/editorStore';
+  import { editor, setPlayhead, setTool, setSnapDivision, clearSelection, cancelActiveDrag } from './lib/state/editorStore';
   import { get } from 'svelte/store';
   import { undo, redo, pushHistory, clearHistory } from './lib/state/history';
   import { copySelection, pasteAtPlayhead } from './lib/state/clipboard';
@@ -213,7 +213,9 @@
     if (!lvl) return;
     const map = buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents);
     transport.seek(transport.duration());
-    setPlayhead(secondsToTick(transport.duration(), map, lvl.ScoreOffset));
+    // Clamp like the other seek paths — a ScoreOffset larger than the audio duration would
+    // otherwise land the playhead on a negative tick.
+    setPlayhead(Math.max(0, secondsToTick(transport.duration(), map, lvl.ScoreOffset)));
   }
   function seekToSec(sec: number) {
     const lvl = $activeLevel;
@@ -269,6 +271,24 @@
 
     if (inField) {
       // Let inputs handle their own keys (incl. native undo). Only intercept truly global shortcuts below if needed.
+      return;
+    }
+
+    // Dialogs don't trap focus, so when a dialog is open but focus sits on the body, keystrokes
+    // would fall through to the global shortcuts below and edit the chart behind it (SDKL placing
+    // notes, Delete removing the selection, Space starting playback). Swallow everything except
+    // Escape, which closes the topmost dialog.
+    if (exportOpen || aboutOpen || keybindsOpen) {
+      if (e.key === 'Escape') {
+        if (keybindsOpen) keybindsOpen = false;
+        else if (aboutOpen) aboutOpen = false;
+        else exportOpen = false;
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      // No dialog open: abandon any in-progress canvas drag (marquee/move/placement).
+      cancelActiveDrag();
       return;
     }
 
