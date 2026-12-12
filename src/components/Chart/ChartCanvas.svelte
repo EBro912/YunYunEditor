@@ -9,7 +9,7 @@
   import { pushHistory } from '../../lib/state/history';
   import { transport } from '../../lib/audio/engine';
   import { buildWaveformPeaks, type WaveformData } from '../../lib/audio/waveform';
-  import { draw, hitTest, pickCell, tickToY, laneToX, notesInRect, COLORS, type Viewport, type DrawState } from './NoteRenderer';
+  import { draw, hitTest, pickCell, tickToY, secondsToY, laneToX, notesInRect, COLORS, type Viewport, type DrawState } from './NoteRenderer';
 
   // Peaks are expensive to compute but stable for a given decoded buffer, so cache per buffer.
   // A WeakMap lets the data go when the AudioBuffer is replaced (new import / unload).
@@ -45,8 +45,13 @@
   // Drag state for hold/rush placement, note moving, and marquee (box) selection.
   type DragState =
     | { kind: 'place'; toolKind: 'hold' | 'rush'; lane: number; startTick: number; currentTick: number }
-    | { kind: 'move'; ids: Set<string>; startCellTick: number; startCellLane: number; currentTick: number; currentLane: number }
-    | { kind: 'marquee'; additive: boolean; startX: number; startY: number; currentX: number; currentY: number; baseSelection: Set<string> };
+    // collapseTo: the note a group drag started on. If the mouse never moves it was a plain click,
+    // and the selection narrows to that note on release.
+    | { kind: 'move'; ids: Set<string>; startCellTick: number; startCellLane: number; currentTick: number; currentLane: number; collapseTo: string | null }
+    // The start corner is held in chart time (startSec), not screen pixels, so it stays on the
+    // content it was dropped on when the view scrolls or zooms mid-drag; the other corner is
+    // wherever the mouse is.
+    | { kind: 'marquee'; additive: boolean; startX: number; startSec: number; currentX: number; currentY: number; baseSelection: Set<string> };
   let drag = $state<DragState | null>(null);
 
   // Abandon the live drag when undo/redo or Escape fires (see cancelActiveDrag in editorStore) —
@@ -127,10 +132,11 @@
   function drawDragOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, state: DrawState) {
     if (!drag) return;
     if (drag.kind === 'marquee') {
+      const startY = secondsToY(drag.startSec, vp);
       const x = Math.min(drag.startX, drag.currentX);
-      const y = Math.min(drag.startY, drag.currentY);
+      const y = Math.min(startY, drag.currentY);
       const w = Math.abs(drag.currentX - drag.startX);
-      const h = Math.abs(drag.currentY - drag.startY);
+      const h = Math.abs(drag.currentY - startY);
       ctx.fillStyle = 'rgba(106, 169, 255, 0.12)';
       ctx.fillRect(x, y, w, h);
       ctx.strokeStyle = COLORS.selectionRing;
@@ -216,6 +222,8 @@
   }
 
   function onMouseDown(e: MouseEvent) {
+    // Right and middle clicks are not edits (they used to place, erase and start drags).
+    if (e.button !== 0) return;
     const state = buildState();
     if (!state) return;
     const playheadSec = tickToSeconds($editor.playheadTick, state.tempoMap, state.level.ScoreOffset);
@@ -248,10 +256,24 @@
     if (tool === 'select' || hit) {
       // Clicking on a note selects it (regardless of tool).
       if (hit && hit.id) {
-        if (e.shiftKey) selectToggle(hit.id);
-        else selectOnly(hit.id);
+        const wasSelected = $editor.selection.has(hit.id);
+        let collapseTo: string | null = null;
+        if (e.shiftKey) {
+          selectToggle(hit.id);
+          // Shift-click on a selected note removes it from the selection; there's nothing to drag.
+          if (wasSelected) return;
+        } else if (wasSelected && $editor.selection.size > 1) {
+          // Pressing on one note of a group keeps the group so it can be dragged as one. Selecting
+          // only this note here (the old behaviour) made a multi-note drag impossible.
+          collapseTo = hit.id;
+        } else {
+          selectOnly(hit.id);
+        }
         // lockNotes lets the user click to select without accidentally starting a move drag.
-        if ($editor.lockNotes) return;
+        if ($editor.lockNotes) {
+          if (collapseTo) selectOnly(collapseTo);
+          return;
+        }
         // Begin a move drag. Snap startCellTick so the delta (currentTick - startCellTick) stays
         // a multiple of the snap step — otherwise an on-grid note can drift off the grid mid-drag.
         const { lane, tick } = pickCell(x, y, vp, state);
@@ -265,6 +287,7 @@
           startCellLane: lane,
           currentTick: startTick,
           currentLane: lane,
+          collapseTo,
         };
         return;
       }
@@ -276,7 +299,7 @@
           kind: 'marquee',
           additive: e.shiftKey,
           startX: x,
-          startY: y,
+          startSec: playheadSec - (y - vp.playheadY) / vp.pixelsPerSecond,
           currentX: x,
           currentY: y,
           baseSelection: e.shiftKey ? new Set($editor.selection) : new Set<string>(),
@@ -326,6 +349,12 @@
 
   function onMouseMove(e: MouseEvent) {
     if (!drag) return;
+    // The button was released without a mouseup reaching us (context menu, alt-tab). Committing
+    // the drag on some later, unrelated mouseup would place or move notes the user never meant to.
+    if ((e.buttons & 1) === 0) {
+      drag = null;
+      return;
+    }
     if (drag.kind === 'marquee') {
       const { x, y } = eventXY(e);
       drag = { ...drag, currentX: x, currentY: y };
@@ -350,14 +379,13 @@
   function onMouseUp() {
     if (!drag) return;
     if (drag.kind === 'marquee') {
-      // Selection is computed once, at release, against the live viewport: if playback scrolled
-      // during the drag, the rectangle stayed fixed on screen and whatever sits under it now is
-      // what gets selected.
+      // Selection is computed once, at release, against the live viewport. The start corner is
+      // anchored in chart time, so after a scroll the box still begins on the content it began on.
       const state = buildState();
       if (state) {
         const playheadSec = tickToSeconds($editor.playheadTick, state.tempoMap, state.level.ScoreOffset);
         const vp = buildViewport(playheadSec);
-        const hits = notesInRect(drag.startX, drag.startY, drag.currentX, drag.currentY, vp, state);
+        const hits = notesInRect(drag.startX, secondsToY(drag.startSec, vp), drag.currentX, drag.currentY, vp, state);
         selectMany(drag.additive ? [...drag.baseSelection, ...hits] : hits);
       }
       drag = null;
@@ -424,6 +452,8 @@
             mutateActiveLevel(() => next);
           }
         }
+      } else if (drag.collapseTo) {
+        selectOnly(drag.collapseTo);
       }
     }
     drag = null;
@@ -454,13 +484,16 @@
     const ro = new ResizeObserver(resize);
     ro.observe(containerEl);
     raf = requestAnimationFrame(loop);
+    const dropDrag = () => (drag = null);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', dropDrag);
     return () => {
       ro.disconnect();
       cancelAnimationFrame(raf);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', dropDrag);
     };
   });
 

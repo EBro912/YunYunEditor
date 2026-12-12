@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { parseZip } from '../../lib/io/import';
-  import { chart, loadFromImport, updateSong, addLevel } from '../../lib/state/chartStore';
+  import { chart, loadFromImport, updateSong, addLevel, hasUnsavedWork } from '../../lib/state/chartStore';
   import { putAudio } from '../../lib/storage/audioStore';
   import { putImage, deleteImage } from '../../lib/storage/imageStore';
   import { CURRENT_ID } from '../../lib/storage/drafts';
@@ -11,6 +11,7 @@
   import { SUPPORTED_LEVELS } from '../../lib/model/level';
   import { dedupeStackedNotes } from '../../lib/model/occupancy';
   import { editor } from '../../lib/state/editorStore';
+  import { transport } from '../../lib/audio/engine';
 
   let dragOver = $state(false);
   // dragenter/dragleave bubble for every nested element transition; track depth so the overlay
@@ -31,6 +32,11 @@
   }
 
   async function handleZip(file: File) {
+    // A zip import replaces the chart, the stored audio and the undo history in one go — same
+    // prompt the Drafts panel shows before a load.
+    if (hasUnsavedWork() && !confirm('Importing this mod will overwrite your current unsaved work. Continue?')) {
+      return;
+    }
     try {
       const mod = await parseZip(file);
       // Third-party or hand-edited charts can ship pre-stacked notes that overlap invisibly in
@@ -62,6 +68,9 @@
         await deleteImage(CURRENT_ID).catch(() => undefined);
       }
       loadFromImport(mod);
+      // loadFromImport put the playhead at 0. When the new mod reuses the same audio file the
+      // transport isn't reloaded, so move it to the start explicitly.
+      transport.seek(0);
       // History snapshots only carry chart state. After a fresh import the previous history
       // refers to a different audio file, so undo could pair the old chart with the new audio.
       clearHistory();

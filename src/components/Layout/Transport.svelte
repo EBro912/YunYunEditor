@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { releaseFocusOnPick } from '../../lib/releaseFocusOnPick';
   import { editor, setSnap, setSnapDivision, setZoom, setPlaybackRate, ZOOM_BASELINE_PPS } from '../../lib/state/editorStore';
   import { SNAP_DIVISIONS, type SnapDivision } from '../../lib/timing/snap';
   import { transport } from '../../lib/audio/engine';
@@ -25,22 +26,39 @@
   const divisions: SnapDivision[] = ['1/4', '1/8', '1/16', '1/32', '1/3', '1/6'];
 
   const VOL_KEY = 'yunyun.volume';
+  const PREMUTE_KEY = 'yunyun.volume.premute';
   let volume = $state(1);
   let muted = $state(false);
+  // The last volume the user settled on above zero — what unmute goes back to. Persisted, and
+  // updated on the slider's commit (not while it is being dragged down to zero), or unmuting after
+  // a reload or after dragging to 0 jumped to full volume.
   let preMuteVolume = 1;
 
-  onMount(() => {
+  function readStoredVolume(key: string): number | null {
     try {
-      const raw = localStorage.getItem(VOL_KEY);
-      if (raw !== null) {
-        const v = Number(raw);
-        if (Number.isFinite(v)) {
-          volume = Math.max(0, Math.min(1, v));
-        }
-      }
+      const raw = localStorage.getItem(key);
+      if (raw === null) return null;
+      const v = Number(raw);
+      return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : null;
     } catch {
       // localStorage unavailable; keep default
+      return null;
     }
+  }
+  function rememberVolume(): void {
+    if (volume <= 0) return;
+    preMuteVolume = volume;
+    try {
+      localStorage.setItem(PREMUTE_KEY, String(volume));
+    } catch {
+      // ignore
+    }
+  }
+
+  onMount(() => {
+    volume = readStoredVolume(VOL_KEY) ?? volume;
+    muted = volume === 0;
+    preMuteVolume = volume > 0 ? volume : (readStoredVolume(PREMUTE_KEY) ?? 1);
     transport.setVolume(volume);
   });
 
@@ -57,10 +75,10 @@
 
   function toggleMute() {
     if (volume > 0) {
-      preMuteVolume = volume;
+      rememberVolume();
       applyVolume(0);
     } else {
-      applyVolume(preMuteVolume > 0 ? preMuteVolume : 0.8);
+      applyVolume(preMuteVolume > 0 ? preMuteVolume : 1);
     }
   }
 
@@ -82,13 +100,11 @@
 
   function stepZoom(direction: -1 | 1) {
     const cur = currentZoomPct;
-    let target: number;
-    if (direction === 1) {
-      target = ZOOM_PRESETS.find((p) => p > cur) ?? ZOOM_PRESETS[ZOOM_PRESETS.length - 1];
-    } else {
-      const lower = ZOOM_PRESETS.filter((p) => p < cur);
-      target = lower.length > 0 ? lower[lower.length - 1] : ZOOM_PRESETS[0];
-    }
+    const beyond = ZOOM_PRESETS.filter((p) => (direction === 1 ? p > cur : p < cur));
+    // Already past the outermost preset (wheel zoom and typed values go further): there is no
+    // next step. Falling back to that preset moved the zoom the opposite way to the button.
+    if (beyond.length === 0) return;
+    const target = direction === 1 ? beyond[0] : beyond[beyond.length - 1];
     setZoom((target / 100) * ZOOM_BASELINE_PPS);
   }
   function applyZoomPercent(pct: number) {
@@ -96,8 +112,13 @@
     setZoom((pct / 100) * ZOOM_BASELINE_PPS);
   }
   function onZoomInput(e: Event) {
-    const v = Number((e.currentTarget as HTMLInputElement).value);
-    applyZoomPercent(v);
+    const el = e.currentTarget as HTMLInputElement;
+    // An emptied field is Number('') === 0, which zoomed all the way out; put the value back.
+    if (el.value.trim() === '') {
+      el.value = String(currentZoomPct);
+      return;
+    }
+    applyZoomPercent(Number(el.value));
   }
 </script>
 
@@ -167,6 +188,7 @@
       step="0.01"
       value={volume}
       oninput={(e) => applyVolume(Number((e.currentTarget as HTMLInputElement).value))}
+      onchange={rememberVolume}
       aria-label="Volume"
     />
     <span class="mono vol-pct">{Math.round(volume * 100)}%</span>
@@ -214,6 +236,7 @@
       snap
     </label>
     <select
+      use:releaseFocusOnPick
       value={$editor.snapDivision}
       onchange={(e) => setSnapDivision((e.currentTarget as HTMLSelectElement).value as SnapDivision)}
     >

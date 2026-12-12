@@ -45,9 +45,12 @@ export function validateForExport(
   song: SongJson,
   levels: Map<string, LevelJson>,
   hasAudio: boolean,
-  opts?: { audioDurationSec?: number },
+  // hasIcon: whether icon bytes are actually loaded. Left undefined by callers that can't know
+  // (the check is then skipped).
+  opts?: { audioDurationSec?: number; hasIcon?: boolean },
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  const audioDurationSec = opts?.audioDurationSec ?? 0;
 
   for (const k of REQUIRED_SONG_FIELDS) {
     const v = song[k];
@@ -57,6 +60,16 @@ export function validateForExport(
   }
   if (!Array.isArray(song.Levels) || song.Levels.length === 0) {
     issues.push({ severity: 'error', message: 'song.json: at least one level required' });
+  }
+  // PreviewTime is a C# float. NaN/Infinity serialize as null, which fails the loader's parse of
+  // the whole song.json — so this has to block, not warn.
+  if (typeof song.PreviewTime !== 'number' || !Number.isFinite(song.PreviewTime) || song.PreviewTime < 0) {
+    issues.push({ severity: 'error', message: 'song.json: PreviewTime must be a number of seconds, 0 or greater' });
+  } else if (audioDurationSec > 0 && song.PreviewTime >= audioDurationSec) {
+    issues.push({
+      severity: 'warning',
+      message: `song.json: PreviewTime ${song.PreviewTime}s is at or past the end of the audio (${audioDurationSec.toFixed(1)}s) — the game will preview from the start instead`,
+    });
   }
   if (!hasAudio) {
     issues.push({ severity: 'error', message: 'audio: no .ogg file loaded' });
@@ -113,6 +126,11 @@ export function validateForExport(
     if (!ref.Editor || ref.Editor.trim() === '') {
       issues.push({ severity: 'error', message: `level entry for ${ref.Path}: Editor is empty` });
     }
+    // Difficulty is a C# int: null (an emptied number field) or a fraction fails the loader's
+    // parse of the whole song.json, not just this level.
+    if (!Number.isInteger(ref.Difficulty) || Math.abs(ref.Difficulty) > 2147483647) {
+      issues.push({ severity: 'error', message: `level entry for ${ref.Path}: Difficulty must be a whole number` });
+    }
   }
 
   if (song.Audio) {
@@ -153,6 +171,11 @@ export function validateForExport(
       issues.push({ severity: 'error', message: `icon filename "${song.Icon}" collides with a level path` });
     } else if (song.Audio && song.Icon.toLowerCase() === song.Audio.toLowerCase()) {
       issues.push({ severity: 'error', message: `icon filename "${song.Icon}" collides with the audio filename` });
+    } else if (opts?.hasIcon === false) {
+      issues.push({
+        severity: 'error',
+        message: `icon "${song.Icon}" is named in song.json but no image is loaded — choose it again or remove it in the Song panel`,
+      });
     }
   }
 
@@ -186,7 +209,7 @@ export function validateForExport(
     }
     // Notes whose head starts after the audio ends never spawn in-game — the chart just runs
     // out of song. Tails past the end are fine (the hold simply gets cut off).
-    const dur = opts?.audioDurationSec ?? 0;
+    const dur = audioDurationSec;
     if (dur > 0) {
       const maxTick = secondsToTick(dur, buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents), lvl.ScoreOffset);
       const past = [...lvl.SingleNotes, ...lvl.HoldNotes, ...lvl.RushNotes].filter((n) => n.Tick > maxTick).length;

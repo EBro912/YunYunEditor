@@ -1,13 +1,40 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { chart, updateSong } from '../../lib/state/chartStore';
+  import { chart, activeLevel, updateSong } from '../../lib/state/chartStore';
+  import { editor } from '../../lib/state/editorStore';
   import { pushHistory } from '../../lib/state/history';
+  import { transport } from '../../lib/audio/engine';
+  import { buildTempoMap, tickToSeconds } from '../../lib/timing/ticks';
   import { putImage, getImage, deleteImage } from '../../lib/storage/imageStore';
   import { CURRENT_ID } from '../../lib/storage/drafts';
-  import type { SongJson } from '../../lib/model/song';
+  import { normalizePreviewTime, type SongJson } from '../../lib/model/song';
 
   function patch(field: keyof SongJson, value: string): void {
     updateSong({ [field]: value } as Partial<SongJson>);
+  }
+
+  // Committed on change rather than per keystroke: a half-typed number ("1." or "") must never
+  // reach the store, where it would become NaN → null in song.json. Writing the normalized value
+  // back also clears garbage the store never saw (e.g. "-5" normalizes to the 0 already stored).
+  function commitPreviewTime(el: HTMLInputElement): void {
+    const v = normalizePreviewTime(el.value.trim() === '' ? 0 : Number(el.value));
+    updateSong({ PreviewTime: v });
+    el.value = String(v);
+  }
+
+  // PreviewTime is a position in the audio file, not in the chart, so the playhead tick goes
+  // through the active level's tempo map and ScoreOffset. With no level there is no tick↔time
+  // mapping; fall back to wherever the transport is.
+  function previewFromPlayhead(): void {
+    const lvl = $activeLevel;
+    let sec = transport.songSeconds();
+    if (lvl) {
+      sec = tickToSeconds($editor.playheadTick, buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents), lvl.ScoreOffset);
+    }
+    const dur = transport.duration();
+    if (dur > 0) sec = Math.min(sec, dur);
+    pushHistory();
+    updateSong({ PreviewTime: normalizePreviewTime(Math.max(0, sec)) });
   }
 
   // Object URL for the icon thumbnail. The bytes live in IndexedDB (keyed by CURRENT_ID, same as
@@ -119,6 +146,26 @@
     </label>
   {/each}
 
+  <div class="preview-field">
+    <label>
+      <span>Preview start (seconds)</span>
+      <input
+        type="number"
+        min="0"
+        step="0.001"
+        value={$chart.song.PreviewTime}
+        onfocus={() => pushHistory()}
+        onchange={(e) => commitPreviewTime(e.currentTarget as HTMLInputElement)}
+      />
+    </label>
+    <div class="icon-actions">
+      <button type="button" onclick={previewFromPlayhead} title="Use the current playhead position">
+        Set from playhead
+      </button>
+    </div>
+    <span class="hint">Where the in-game song preview begins; 0 plays from the start. Needs YunYunLoader 1.5.0+.</span>
+  </div>
+
   <div class="icon-field">
     <span>Icon (optional)</span>
     {#if iconUrl}
@@ -175,7 +222,8 @@
   input:focus {
     outline: 1px solid var(--accent);
   }
-  .icon-field {
+  .icon-field,
+  .preview-field {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -199,7 +247,8 @@
     display: flex;
     gap: var(--sp-2);
   }
-  .icon-field button {
+  .icon-field button,
+  .preview-field button {
     background: var(--bg-2);
     border: var(--hairline);
     color: var(--fg);
@@ -207,7 +256,8 @@
     border-radius: 2px;
     cursor: pointer;
   }
-  .icon-field button:hover {
+  .icon-field button:hover,
+  .preview-field button:hover {
     background: var(--bg-3);
   }
   .mono {

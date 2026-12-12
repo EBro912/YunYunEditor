@@ -50,9 +50,9 @@ export function readDraft(id: string): DraftChart | null {
       lvl.TimeSignature?.sort((a, b) => a.Tick - b.Tick);
       lvl.PhaseChangeEvents?.sort((a, b) => a.Tick - b.Tick);
     }
-    // Drafts/current autosaves written before loader 0.4.1 carry no ListArtist/Icon. Normalize
-    // here (same coercion as zip import) so a revived draft can't export a song.json missing a
-    // field the loader rejects.
+    // Drafts/current autosaves written by an older editor carry no ListArtist/Icon/PreviewTime.
+    // Normalize here (same coercion as zip import) so a revived draft can't export a song.json
+    // missing a field the loader rejects.
     return { ...parsed, song: normalizeSong(parsed.song ?? emptySong()) };
   } catch {
     return null;
@@ -114,6 +114,20 @@ export function readCurrent(): DraftChart | null {
 
 export function writeCurrent(chart: DraftChart): void {
   writeDraft(CURRENT_ID, chart);
+}
+
+// Copies the raw working copy to a side key and returns that key (null if there was nothing to
+// keep or no room for it). For a working copy that failed to restore, since autosave overwrites it.
+export function quarantineCurrent(): string | null {
+  const raw = localStorage.getItem(CHART_KEY(CURRENT_ID));
+  if (raw === null) return null;
+  const key = `${CHART_KEY(CURRENT_ID)}.unreadable`;
+  try {
+    localStorage.setItem(key, raw);
+    return key;
+  } catch {
+    return null;
+  }
 }
 
 export function newDraftId(): string {

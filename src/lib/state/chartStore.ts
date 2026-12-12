@@ -4,7 +4,7 @@ import { emptySong } from '../model/song';
 import type { LevelJson } from '../model/level';
 import { emptyLevel, SUPPORTED_LEVELS } from '../model/level';
 import { newId } from '../model/notes';
-import { clearSelection } from './editorStore';
+import { clearSelection, setPlayhead } from './editorStore';
 import type { ImportedMod } from '../io/import';
 
 export interface ChartState {
@@ -41,14 +41,26 @@ export function markDirty(): void {
   dirty.set(true);
 }
 
+// What the "this will overwrite your unsaved work" prompts ask. `dirty` alone over-reports: the
+// autosave restore marks even a blank project dirty, and there is nothing in a blank project to
+// lose.
+export function hasUnsavedWork(): boolean {
+  if (!get(dirty)) return false;
+  const c = get(chart);
+  return Object.keys(c.levels).length > 0 || JSON.stringify(c.song) !== JSON.stringify(emptySong());
+}
+
 export const activeLevel: Readable<LevelJson | null> = derived(chart, ($c) => {
   if (!$c.activeLevelPath) return null;
   return $c.levels[$c.activeLevelPath] ?? null;
 });
 
 export function setChart(next: ChartState, opts: { dirty?: boolean } = {}): void {
-  // Selection holds note ids from the previous chart; they don't apply to the new one.
+  // Selection holds note ids from the previous chart; they don't apply to the new one. Neither
+  // does the playhead: left alone it sits at the old project's tick (possibly past the new
+  // song's end) while the transport and time readout have gone back to 0.
   clearSelection();
+  setPlayhead(0);
   chart.set(next);
   bump();
   // bump() leaves dirty=true; callers that are loading a clean snapshot (fresh import, named

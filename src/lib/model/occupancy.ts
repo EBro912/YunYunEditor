@@ -53,12 +53,14 @@ export function anyCollision(candidates: readonly Candidate[], occupied: Set<str
 }
 
 // The single Tick/Lane shift shared by drag-move, keyboard nudges, and the NoteProperties
-// buttons. Tick clamps at 0. The Lane clamp ceiling is per-kind: rush notes occupy Lane and
-// Lane+1, so their left lane must stay within [min, max-1] — clamping to LANE_RANGE.max would
-// push the right half off the visible playfield, where the renderer silently skips it.
+// buttons. The selection moves as a rigid group: the delta is clamped ONCE, by whichever selected
+// note would leave the chart first, and then applied to every note unchanged. Clamping each note
+// on its own let the ones that hit tick 0 or a lane edge stop while the rest kept moving, which
+// permanently collapsed the group's spacing. The lane ceiling is per-kind: rush notes occupy
+// Lane and Lane+1, so their left lane must stay within [min, max-1] — LANE_RANGE.max would push
+// the right half off the visible playfield, where the renderer silently skips it.
 // With preventDuplicates, returns null — blocking the WHOLE move — when any shifted note would
-// land on a cell occupied by an unmoved note, or when clamping collapses two shifted notes onto
-// the same cell.
+// land on a cell occupied by an unmoved note.
 export function shiftSelectedNotes(
   lvl: LevelJson,
   ids: ReadonlySet<string>,
@@ -67,33 +69,45 @@ export function shiftSelectedNotes(
   opts: { preventDuplicates: boolean },
 ): LevelJson | null {
   const selected = (n: { id?: string }) => !!n.id && ids.has(n.id);
-  const move =
-    (laneMax: number) =>
-    <T extends { id?: string; Tick: number; Lane: number }>(n: T): T =>
-      selected(n)
-        ? {
-            ...n,
-            Tick: Math.max(0, n.Tick + dTick),
-            Lane: Math.max(LANE_RANGE.min, Math.min(laneMax, n.Lane + dLane)),
-          }
-        : n;
-  const moveSimple = move(LANE_RANGE.max);
-  const moveRush = move(LANE_RANGE.max - 1);
+
+  let minTick = Number.POSITIVE_INFINITY;
+  let minLane = Number.POSITIVE_INFINITY;
+  let laneRoom = Number.POSITIVE_INFINITY;
+  const measure = (arr: { id?: string; Tick: number; Lane: number }[], laneMax: number) => {
+    for (const n of arr) {
+      if (!selected(n)) continue;
+      minTick = Math.min(minTick, n.Tick);
+      minLane = Math.min(minLane, n.Lane);
+      laneRoom = Math.min(laneRoom, laneMax - n.Lane);
+    }
+  };
+  measure(lvl.SingleNotes, LANE_RANGE.max);
+  measure(lvl.HoldNotes, LANE_RANGE.max);
+  measure(lvl.RushNotes, LANE_RANGE.max - 1);
+  if (minTick === Number.POSITIVE_INFINITY) return lvl;
+
+  // The min(0, …)/max(0, …) keep a note that is already out of range (an imported lane-1 or
+  // lane-6 note) from dragging the whole group sideways on a pure tick nudge.
+  const dT = Math.max(dTick, Math.min(0, -minTick));
+  const dL = Math.max(Math.min(0, LANE_RANGE.min - minLane), Math.min(Math.max(0, laneRoom), dLane));
+
+  const move = <T extends { id?: string; Tick: number; Lane: number }>(n: T): T =>
+    selected(n) ? { ...n, Tick: n.Tick + dT, Lane: n.Lane + dL } : n;
 
   if (opts.preventDuplicates) {
     const occupied = occupiedCells(lvl, ids);
     const candidates: Candidate[] = [];
-    for (const n of lvl.SingleNotes) if (selected(n)) { const m = moveSimple(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'single' }); }
-    for (const n of lvl.HoldNotes) if (selected(n)) { const m = moveSimple(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'hold' }); }
-    for (const n of lvl.RushNotes) if (selected(n)) { const m = moveRush(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'rush' }); }
+    for (const n of lvl.SingleNotes) if (selected(n)) { const m = move(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'single' }); }
+    for (const n of lvl.HoldNotes) if (selected(n)) { const m = move(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'hold' }); }
+    for (const n of lvl.RushNotes) if (selected(n)) { const m = move(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'rush' }); }
     if (anyCollision(candidates, occupied)) return null;
   }
 
   return {
     ...lvl,
-    SingleNotes: lvl.SingleNotes.map(moveSimple),
-    HoldNotes: lvl.HoldNotes.map(moveSimple),
-    RushNotes: lvl.RushNotes.map(moveRush),
+    SingleNotes: lvl.SingleNotes.map(move),
+    HoldNotes: lvl.HoldNotes.map(move),
+    RushNotes: lvl.RushNotes.map(move),
   };
 }
 

@@ -30,6 +30,7 @@ export interface ExportError {
 export async function buildZip(input: ExportInput): Promise<ExportResult | ExportError> {
   const issues = validateForExport(input.song, input.levels, input.audio !== null, {
     audioDurationSec: input.audioDurationSec,
+    hasIcon: input.icon !== null,
   });
   const errors = issues.filter((i) => i.severity === 'error');
   if (errors.length > 0) return { ok: false, issues };
@@ -72,7 +73,7 @@ export function stringifySong(song: SongJson): string {
 
 export function stringifyLevel(level: LevelJson): string {
   // Strip in-memory uuids and force ShiftNotes to []. v1 doesn't edit ShiftNotes; preserving
-  // imported contents would contradict the documented contract (PLAN.md: "always emit []").
+  // imported contents would contradict the documented contract ("always emit []").
   // TODO(shift-notes): widen when v2 exposes ShiftNote editing.
   // Markers are an editor-only annotation — omit the key entirely (not []), it has no place in
   // the on-disk chart format.
@@ -87,17 +88,21 @@ export function stringifyLevel(level: LevelJson): string {
   return stringifyJsonWithDoubles(out, '\t') + '\n';
 }
 
-// The loader treats Bpm and ScoreOffset as `double`. JS collapses `120.0` to the integer 120 on
-// parse, and JSON.stringify emits `120` — which would diverge byte-for-byte from a hand-written
-// chart. Round-trip the trailing `.0` so a re-export of the bundled Example matches the source.
-const DOUBLE_FIELDS = new Set(['Bpm', 'ScoreOffset']);
+// The loader treats Bpm and ScoreOffset as `double` (and PreviewTime as `float`). JS collapses
+// `120.0` to the integer 120 on parse, and JSON.stringify emits `120` — which would diverge
+// byte-for-byte from a hand-written chart. Round-trip the trailing `.0` so a re-export of the
+// bundled Example matches the source.
+const DOUBLE_FIELDS = new Set(['Bpm', 'ScoreOffset', 'PreviewTime']);
 const DOUBLE_PLACEHOLDER = '__YYDOUBLE_';
 
 function stringifyJsonWithDoubles(obj: unknown, indent: string): string {
   const json = JSON.stringify(
     obj,
     (key, value) => {
-      if (DOUBLE_FIELDS.has(key) && typeof value === 'number' && Number.isInteger(value)) {
+      // From 1e21 up JavaScript prints exponent form ("1e+21"), which the placeholder pattern
+      // below doesn't match — the field would be left in the file as a quoted string. Exponent
+      // form is already a valid double literal, so those go through as plain numbers.
+      if (DOUBLE_FIELDS.has(key) && typeof value === 'number' && Number.isInteger(value) && Math.abs(value) < 1e21) {
         return `${DOUBLE_PLACEHOLDER}${value}__`;
       }
       return value;

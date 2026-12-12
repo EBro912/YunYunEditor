@@ -19,7 +19,11 @@
     <div
       class="dialog"
       onclick={(e) => e.stopPropagation()}
-      onkeydown={(e) => e.stopPropagation()}
+      onkeydown={(e) => {
+        // Escape has to reach the backdrop's close handler; stopping it here meant Esc did nothing
+        // as soon as focus was anywhere inside the dialog.
+        if (e.key !== 'Escape') e.stopPropagation();
+      }}
       role="dialog"
       aria-labelledby="keybinds-title"
       tabindex="-1"
