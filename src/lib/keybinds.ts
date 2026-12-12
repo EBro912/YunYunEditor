@@ -47,8 +47,8 @@ export const KEYBINDS: KeybindGroup[] = [
       { keys: ['Backspace'], action: 'Delete selection' },
       { keys: [','], action: 'Nudge selection −1 snap unit' },
       { keys: ['.'], action: 'Nudge selection +1 snap unit' },
-      { keys: ['<'], action: 'Nudge selection −1 beat (1/4)' },
-      { keys: ['>'], action: 'Nudge selection +1 beat (1/4)' },
+      { keys: ['<'], action: 'Nudge selection −1 beat' },
+      { keys: ['>'], action: 'Nudge selection +1 beat' },
     ],
   },
   {

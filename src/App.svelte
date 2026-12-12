@@ -233,20 +233,32 @@
     setAudioReady(false);
   }
 
-  function syncPlayheadToAudioFromTick(): void {
+  // The tick the transport's current position corresponds to in the active level.
+  function tickAtTransport(): number | null {
     const lvl = $activeLevel;
-    if (!lvl) return;
+    if (!lvl) return null;
     const map = buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents);
-    const sec = tickToSeconds($editor.playheadTick, map, lvl.ScoreOffset);
-    transport.seek(sec);
+    return Math.max(0, secondsToTick(transport.songSeconds(), map, lvl.ScoreOffset));
   }
 
   function play() {
-    syncPlayheadToAudioFromTick();
+    // Re-seek from the playhead only when it has been moved off the transport's position (the
+    // paths that move it without seeking, e.g. with no audio loaded yet). Re-seeking every time
+    // made the audio before a positive ScoreOffset unreachable from pause — tick 0 maps to
+    // ScoreOffset seconds, never to 0 — and rewound every resume by up to a frame.
+    const lvl = $activeLevel;
+    const at = tickAtTransport();
+    if (lvl && at !== $editor.playheadTick) {
+      const map = buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents);
+      transport.seek(tickToSeconds($editor.playheadTick, map, lvl.ScoreOffset));
+    }
     transport.play();
   }
   function pause() {
     transport.pause();
+    // The playhead was last set by the previous animation frame; put it where the audio stopped.
+    const at = tickAtTransport();
+    if (at !== null) setPlayhead(at);
   }
   function seekStart() {
     setPlayhead(0);
@@ -271,7 +283,21 @@
     setPlayhead(Math.max(0, secondsToTick(clamped, map, lvl.ScoreOffset)));
   }
 
-  const SNAP_LIST: SnapDivision[] = ['1/3', '1/4', '1/6', '1/8', '1/16', '1/32'];
+  // Coarsest first, by tick size — "[" and "]" step through this. Listing by label put the
+  // triplet divisions between the straight ones, so "coarser" from 1/8 landed on the finer 1/6.
+  const SNAP_LIST = (Object.keys(SNAP_DIVISIONS) as SnapDivision[]).sort(
+    (a, b) => SNAP_DIVISIONS[b] - SNAP_DIVISIONS[a],
+  );
+
+  // Controls that take typed text keep their keystrokes. Checkboxes, sliders and buttons don't:
+  // counting every <input> as a text field left Space and all other shortcuts dead after clicking
+  // a toggle or dragging a slider, until something else was clicked.
+  const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image']);
+  function isTextEntry(el: HTMLElement | null): boolean {
+    if (!el) return false;
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable) return true;
+    return el.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.has((el as HTMLInputElement).type);
+  }
 
   function nudgeSelectionByBeatFraction(num: 1, den: number, sign: -1 | 1) {
     void num;
@@ -302,7 +328,7 @@
 
   function onKeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement | null;
-    const inField = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+    const inField = isTextEntry(target);
 
     if (e.key === 'Escape' && inField) {
       (target as HTMLElement).blur();
@@ -377,6 +403,10 @@
       return;
     }
 
+    // Everything below is a bare-key shortcut. With a modifier held it is the browser's (Ctrl+D,
+    // Ctrl+L, Alt+D, Ctrl+K…) — without this they placed notes and swallowed the browser action.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
     if (e.key === ' ' || e.code === 'Space') {
       e.preventDefault();
       if (transport.isPlaying()) pause();
@@ -411,8 +441,8 @@
     }
     if (e.key === ',') { nudgeSelectionByBeatFraction(1, snapDenom($editor.snapDivision), -1); return; }
     if (e.key === '.') { nudgeSelectionByBeatFraction(1, snapDenom($editor.snapDivision), +1); return; }
-    if (e.key === '<') { nudgeSelectionByBeatFraction(1, 4, -1); return; }
-    if (e.key === '>') { nudgeSelectionByBeatFraction(1, 4, +1); return; }
+    if (e.key === '<') { nudgeSelectionByBeatFraction(1, 1, -1); return; }
+    if (e.key === '>') { nudgeSelectionByBeatFraction(1, 1, +1); return; }
     if (e.key === '?') { e.preventDefault(); keybindsOpen = true; return; }
   }
 
