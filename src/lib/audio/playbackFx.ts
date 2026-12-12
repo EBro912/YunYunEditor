@@ -46,6 +46,11 @@ class PlaybackFx {
   private freshEpoch = false;
   // Scheduled-but-not-finished nodes, tracked so a flush can silence queued audio immediately.
   private pending = new Set<AudioScheduledSourceNode>();
+  // A flush stops every looped hold/rush sustain, and a sustain is otherwise only ever started in
+  // the window containing its note's start. So after a flush (seek, rate change, resume, a
+  // channel toggled off) a note already in progress stayed silent to its end. Set by flush(),
+  // cleared by the next hit-sound window, which restarts the sustains that should be sounding.
+  private sustainsDropped = true;
 
   pump(cfg: PumpConfig): void {
     const ctx = transport.getContext();
@@ -116,6 +121,7 @@ class PlaybackFx {
       }
     }
     this.pending.clear();
+    this.sustainsDropped = true;
   }
 
   private track(node: AudioScheduledSourceNode): void {
@@ -207,6 +213,8 @@ class PlaybackFx {
 
     const inWindow = (songSec: number) =>
       (inclusiveLo ? songSec >= loSong : songSec > loSong) && songSec <= hiSong;
+    const resume = this.sustainsDropped;
+    this.sustainsDropped = false;
 
     for (const n of level.SingleNotes) {
       const s = tickToSeconds(n.Tick, tempoMap, off);
@@ -218,13 +226,18 @@ class PlaybackFx {
     const sustained = (arr: { Tick: number; Duration: number }[]) => {
       for (const n of arr) {
         const startSec = tickToSeconds(n.Tick, tempoMap, off);
-        if (!inWindow(startSec)) continue;
-        const when = this.at(ctx, startSec);
-        if (when == null) continue;
-        this.sample(ctx, bufs.hit, when, vol);
-        // Loop the sustain sample for the hold's duration. The end maps independently through
-        // the transport so a rate change before the tail still stops it at the right song-time.
         const endSec = tickToSeconds(n.Tick + n.Duration, tempoMap, off);
+        const starts = inWindow(startSec);
+        // Already under way when its sustain was dropped: pick the loop back up from the window
+        // start, without the attack.
+        const resumes = !starts && resume && startSec <= loSong && endSec > loSong;
+        if (!starts && !resumes) continue;
+        const when = this.at(ctx, starts ? startSec : loSong);
+        if (when == null) continue;
+        if (starts) this.sample(ctx, bufs.hit, when, vol);
+        // Loop the sustain sample until the hold ends. The end is mapped through the transport's
+        // current song↔context mapping; a later rate change or seek flushes it, and the resume
+        // path above re-queues it against the new mapping.
         const endWhen = this.at(ctx, endSec);
         if (endWhen != null && endWhen > when) this.sample(ctx, bufs.sustain, when, vol, endWhen);
       }
