@@ -89,7 +89,10 @@ export async function parseZip(file: File | Blob): Promise<ImportedMod> {
   if (song.Icon) {
     const iconEntry = zip.file(baseDir + song.Icon);
     if (!iconEntry) {
-      warnings.push({ severity: 'warning', message: `icon file "${song.Icon}" not found in zip` });
+      // Keeping the name without the bytes would re-export a song.json pointing at a file that
+      // isn't in the zip.
+      warnings.push({ severity: 'warning', message: `icon file "${song.Icon}" not found in zip — the icon was cleared` });
+      song.Icon = '';
     } else {
       icon = {
         filename: song.Icon,

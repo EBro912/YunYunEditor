@@ -30,6 +30,7 @@ export interface ExportError {
 export async function buildZip(input: ExportInput): Promise<ExportResult | ExportError> {
   const issues = validateForExport(input.song, input.levels, input.audio !== null, {
     audioDurationSec: input.audioDurationSec,
+    hasIcon: input.icon !== null,
   });
   const errors = issues.filter((i) => i.severity === 'error');
   if (errors.length > 0) return { ok: false, issues };

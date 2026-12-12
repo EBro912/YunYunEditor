@@ -13,7 +13,7 @@
     type DraftMeta,
   } from '../../lib/storage/drafts';
   import { get } from 'svelte/store';
-  import { chart, loadFromImport, dirty, markClean } from '../../lib/state/chartStore';
+  import { chart, loadFromImport, hasUnsavedWork, markClean } from '../../lib/state/chartStore';
   import { putAudio, getAudio, deleteAudio } from '../../lib/storage/audioStore';
   import { putImage, getImage, deleteImage } from '../../lib/storage/imageStore';
   import { clearHistory } from '../../lib/state/history';
@@ -61,7 +61,7 @@
   }
 
   async function load(id: string) {
-    if (get(dirty)) {
+    if (hasUnsavedWork()) {
       const ok = confirm(
         'Loading this draft will overwrite your current unsaved work. Continue?',
       );

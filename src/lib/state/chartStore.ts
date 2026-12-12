@@ -41,6 +41,15 @@ export function markDirty(): void {
   dirty.set(true);
 }
 
+// What the "this will overwrite your unsaved work" prompts ask. `dirty` alone over-reports: the
+// autosave restore marks even a blank project dirty, and there is nothing in a blank project to
+// lose.
+export function hasUnsavedWork(): boolean {
+  if (!get(dirty)) return false;
+  const c = get(chart);
+  return Object.keys(c.levels).length > 0 || JSON.stringify(c.song) !== JSON.stringify(emptySong());
+}
+
 export const activeLevel: Readable<LevelJson | null> = derived(chart, ($c) => {
   if (!$c.activeLevelPath) return null;
   return $c.levels[$c.activeLevelPath] ?? null;

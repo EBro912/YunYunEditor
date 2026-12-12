@@ -17,12 +17,32 @@
   let busy = $state(false);
   let lastIssues = $state<ValidationIssue[]>([]);
 
+  // True while the stored audio/icon are being looked up for the pre-flight check below.
+  let checking = $state(false);
+  let checkToken = 0;
+
+  // Whether audio and icon bytes exist is only known to IndexedDB, so the pre-flight check is
+  // async. Assuming "audio is there" showed a clean dialog and only failed after clicking Download.
+  async function preflight(c: typeof $chart): Promise<void> {
+    const token = ++checkToken;
+    checking = true;
+    const [audio, icon] = await Promise.all([
+      getAudio(CURRENT_ID).catch(() => undefined),
+      getImage(CURRENT_ID).catch(() => undefined),
+    ]);
+    if (token !== checkToken) return;
+    lastIssues = validateForExport(c.song, new Map(Object.entries(c.levels)), !!audio, {
+      audioDurationSec: transport.duration(),
+      hasIcon: !!icon,
+    });
+    checking = false;
+  }
+
   $effect(() => {
     if (open) {
-      folderName = sanitizeFolderName($chart.song.ID || 'mod');
-      lastIssues = validateForExport($chart.song, new Map(Object.entries($chart.levels)), true, {
-        audioDurationSec: transport.duration(),
-      });
+      const c = $chart;
+      folderName = sanitizeFolderName(c.song.ID || 'mod');
+      void preflight(c);
     }
   });
 
@@ -66,7 +86,9 @@
       alert('No audio loaded.');
       return;
     }
-    downloadBytes(audio.bytes, audio.filename, audio.mime);
+    // song.Audio is what song.json and every level's MusicPath point at; the stored name can be
+    // stale after a rename in the Song panel.
+    downloadBytes(audio.bytes, $chart.song.Audio || audio.filename, audio.mime);
   }
 
   const errors = $derived(lastIssues.filter((i) => i.severity === 'error'));
@@ -132,7 +154,7 @@
           </div>
         {/if}
 
-        <button class="primary" onclick={exportZip} disabled={busy || errors.length > 0}>
+        <button class="primary" onclick={exportZip} disabled={busy || checking || errors.length > 0}>
           {busy ? 'Building…' : 'Download .zip'}
         </button>
       </section>

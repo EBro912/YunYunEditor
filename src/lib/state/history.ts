@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import { chart, type ChartState } from './chartStore';
+import { chart, markDirty, type ChartState } from './chartStore';
 import { cancelActiveDrag } from './editorStore';
 
 const HISTORY_LIMIT = 50;
@@ -58,6 +58,9 @@ export function undo(): boolean {
   const prev = past.pop()!;
   future.push(cur);
   chart.set(withLiveAssets(prev.state, cur.state));
+  // chart.set bypasses the store helpers, so the chart no longer matches whatever draft was last
+  // saved — without this a draft load after an undo skips the "unsaved work" prompt.
+  markDirty();
   return true;
 }
 
@@ -69,6 +72,7 @@ export function redo(): boolean {
   const next = future.pop()!;
   past.push(cur);
   chart.set(withLiveAssets(next.state, cur.state));
+  markDirty();
   return true;
 }
 

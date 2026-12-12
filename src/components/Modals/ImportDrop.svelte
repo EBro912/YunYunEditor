@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { parseZip } from '../../lib/io/import';
-  import { chart, loadFromImport, updateSong, addLevel } from '../../lib/state/chartStore';
+  import { chart, loadFromImport, updateSong, addLevel, hasUnsavedWork } from '../../lib/state/chartStore';
   import { putAudio } from '../../lib/storage/audioStore';
   import { putImage, deleteImage } from '../../lib/storage/imageStore';
   import { CURRENT_ID } from '../../lib/storage/drafts';
@@ -31,6 +31,11 @@
   }
 
   async function handleZip(file: File) {
+    // A zip import replaces the chart, the stored audio and the undo history in one go — same
+    // prompt the Drafts panel shows before a load.
+    if (hasUnsavedWork() && !confirm('Importing this mod will overwrite your current unsaved work. Continue?')) {
+      return;
+    }
     try {
       const mod = await parseZip(file);
       // Third-party or hand-edited charts can ship pre-stacked notes that overlap invisibly in

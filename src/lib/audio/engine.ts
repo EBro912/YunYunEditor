@@ -70,9 +70,16 @@ class Transport {
     return this.rate;
   }
 
-  async load(bytes: ArrayBuffer): Promise<void> {
+  // Resolves true when this call's buffer was installed, false when a newer load()/unload()
+  // superseded it mid-decode. Rejects only for a decode failure of the still-current load.
+  async load(bytes: ArrayBuffer): Promise<boolean> {
     const ctx = this.ensureContext();
     this.stopInternal();
+    // Drop the previous song now rather than after the decode: while it stayed installed, play()
+    // during a slow decode started the OLD audio under the new chart, and nothing stopped it when
+    // the new buffer arrived.
+    this.buffer = null;
+    this.playStartSongSeconds = 0;
     // Bump now, not after decode: stopInternal() has already killed the old playback, so the
     // song↔context mapping is dead. Deferring to the post-decode bump would let a scheduler
     // keep queued FX (e.g. a looped sustain) alive against the old song during a slow/failed
@@ -86,16 +93,17 @@ class Transport {
       // Swallow stale rejections: if a newer load/unload bumped the token mid-decode, this
       // failure is for a superseded request and the App-level catch must not unload the
       // current buffer. Only propagate when we're still the active load.
-      if (token !== this.loadToken) return;
+      if (token !== this.loadToken) return false;
       throw err;
     }
     if (token !== this.loadToken) {
       // A newer load (or unload) superseded this one mid-decode. Drop the stale buffer.
-      return;
+      return false;
     }
     this.buffer = decoded;
     this.playStartSongSeconds = 0;
     this.epoch++;
+    return true;
   }
 
   unload(): void {

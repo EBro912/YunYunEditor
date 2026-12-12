@@ -12,6 +12,7 @@
   } from '../../lib/state/chartStore';
   import { pushHistory } from '../../lib/state/history';
   import { SUPPORTED_LEVELS } from '../../lib/model/level';
+  import { clampDifficulty } from '../../lib/model/song';
 
   let nextEditor = $state('');
   let nextLevel = $state<number>(SUPPORTED_LEVELS[0]);
@@ -42,16 +43,33 @@
       return;
     }
     pushHistory();
+    // bind:value on a number input yields null when the field is empty.
+    nextDifficulty = clampDifficulty(nextDifficulty);
     addLevel(ed, nextLevel, nextDifficulty);
   }
 
-  function commitPath(idx: number, value: string): void {
+  // Per keystroke, only a complete in-range whole number reaches the store: coercing a half-typed
+  // or empty field writes a fallback back into the input under the cursor (backspace on "5" then
+  // "12" used to give 112).
+  function typeDifficulty(idx: number, raw: string): void {
+    const n = Number(raw);
+    if (raw.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= 20) patchLevelRef(idx, { Difficulty: n });
+  }
+  function commitDifficulty(idx: number, el: HTMLInputElement): void {
+    const v = el.value.trim() === '' ? $chart.song.Levels[idx]?.Difficulty : clampDifficulty(el.value);
+    const next = clampDifficulty(v);
+    patchLevelRef(idx, { Difficulty: next });
+    el.value = String(next);
+  }
+
+  function commitPath(idx: number, el: HTMLInputElement): void {
     pushHistory();
-    const ok = renameLevelRef(idx, value);
+    const ok = renameLevelRef(idx, el.value);
     if (!ok) {
-      // Revert the input value by forcing a re-read of the bound state.
-      // Setting .value here is enough because Svelte will overwrite on next render anyway.
       alert('Path is empty, unchanged, or already in use by another level.');
+      // The store value didn't change, so Svelte won't touch the DOM — put the real path back by
+      // hand or the field keeps showing the rejected text.
+      el.value = $chart.song.Levels[idx]?.Path ?? '';
     }
   }
 
@@ -111,7 +129,7 @@
           class="path-edit mono"
           type="text"
           value={ref.Path}
-          onchange={(e) => commitPath(i, (e.currentTarget as HTMLInputElement).value)}
+          onchange={(e) => commitPath(i, e.currentTarget as HTMLInputElement)}
           onfocus={() => pushHistory()}
           title="file path (commits on blur)"
         />
@@ -138,10 +156,8 @@
           max="20"
           value={ref.Difficulty}
           onfocus={() => pushHistory()}
-          oninput={(e) =>
-            patchLevelRef(i, {
-              Difficulty: Number((e.currentTarget as HTMLInputElement).value) || 1,
-            })}
+          oninput={(e) => typeDifficulty(i, (e.currentTarget as HTMLInputElement).value)}
+          onchange={(e) => commitDifficulty(i, e.currentTarget as HTMLInputElement)}
         />
         <input
           class="ed-edit"

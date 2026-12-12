@@ -25,7 +25,17 @@ function open(): Promise<IDBDatabase> {
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // A newer build of the editor in another tab wants to upgrade the schema. Holding this
+      // connection open would block its open() forever (and with it that tab's audio restore), so
+      // let go; the next read/write here reopens.
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbPromise;

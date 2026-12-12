@@ -11,14 +11,14 @@
   import AboutDialog from './components/Modals/AboutDialog.svelte';
   import KeybindsDialog from './components/Modals/KeybindsDialog.svelte';
 
-  import { chart, activeLevel, dirtyTick, loadFromImport, setChart, mutateActiveLevel } from './lib/state/chartStore';
+  import { chart, activeLevel, dirtyTick, loadFromImport, setChart, mutateActiveLevel, hasUnsavedWork } from './lib/state/chartStore';
   import { editor, setPlayhead, setTool, setSnapDivision, clearSelection, selectMany, cancelActiveDrag, setAudioReady } from './lib/state/editorStore';
   import { get } from 'svelte/store';
   import { undo, redo, pushHistory, clearHistory } from './lib/state/history';
   import { copySelection, pasteAtPlayhead } from './lib/state/clipboard';
   import { readCurrent, CURRENT_ID, reassignNoteIds } from './lib/storage/drafts';
   import { getAudio, deleteAudio } from './lib/storage/audioStore';
-  import { getImage, deleteImage } from './lib/storage/imageStore';
+  import { deleteImage } from './lib/storage/imageStore';
   import { scheduleAutosave, flushNow, setupBeforeUnloadFlush } from './lib/storage/autosave';
   import { emptySong } from './lib/model/song';
   import type { ImportedMod } from './lib/io/import';
@@ -41,25 +41,24 @@
   let playing = $state(false);
   let raf = 0;
 
-  async function loadAudioFromBytes(bytes: ArrayBuffer): Promise<void> {
-    if (bytes.byteLength === 0) {
-      transport.unload();
-      durationSec = 0;
-      setAudioReady(false);
-      return;
-    }
+  // 'superseded' = a newer load or an unload replaced this one mid-decode; whoever replaced it
+  // owns durationSec / audioReady now, so this call must not touch them.
+  async function loadAudioFromBytes(bytes: ArrayBuffer): Promise<'ok' | 'failed' | 'superseded'> {
     try {
-      await transport.load(bytes);
+      const installed = await transport.load(bytes);
+      if (!installed) return 'superseded';
       durationSec = transport.duration();
       // transport.isLoaded() isn't reactive; mirror it into editorStore for UI that needs to
       // react to audio availability (e.g. the Detect BPM button).
       setAudioReady(true);
+      return 'ok';
     } catch (err: any) {
       console.error('audio decode failed', err);
       alert(`Audio decode failed: ${err?.message ?? err}\n\nNote: Safari does not decode .ogg Vorbis natively. Use Chrome or Firefox.`);
       transport.unload();
       durationSec = 0;
       setAudioReady(false);
+      return 'failed';
     }
   }
 
@@ -96,7 +95,7 @@
     raf = requestAnimationFrame(tick);
   }
 
-  onMount(async () => {
+  onMount(() => {
     setupBeforeUnloadFlush();
     // Persisted playback rate lives on editorStore (restored from localStorage at module load).
     // Push it into the transport so the first play() picks it up.
@@ -111,29 +110,29 @@
       // ResizeObserver lifecycle is tied to the App component; it is cleaned up implicitly when
       // the document is torn down. No explicit disconnect needed for a top-level singleton.
     }
-    // Try to restore the current draft. Audio comes from IndexedDB.
+    // Try to restore the current draft. This must stay synchronous: the chart lives in
+    // localStorage, and awaiting IndexedDB first left the blank starting chart in the store long
+    // enough for autosave (or a quick second reload's beforeunload) to write it over the saved
+    // one. The audio and icon bytes are picked up from IndexedDB afterwards by the rehydrate
+    // effect below and by the Song panel.
     const cur = readCurrent();
     if (cur) {
       reassignNoteIds(cur);
-      const audio = await getAudio(CURRENT_ID).catch(() => undefined);
-      const icon = await getImage(CURRENT_ID).catch(() => undefined);
       const mod: ImportedMod = {
         song: cur.song,
         levels: new Map(Object.entries(cur.levels)),
-        audio: audio ?? { filename: cur.song.Audio || 'audio.ogg', mime: 'audio/ogg', bytes: new ArrayBuffer(0) },
-        icon: icon ?? null,
+        audio: { filename: cur.song.Audio || 'audio.ogg', mime: 'audio/ogg', bytes: new ArrayBuffer(0) },
+        icon: null,
         modFolderName: cur.song.ID || 'mod',
         warnings: [],
       };
       // Mark the autoloaded cache as dirty: it's unsaved work that lives only in localStorage.
       // A subsequent draft load would clobber it, so the Drafts panel needs to prompt.
       loadFromImport(mod, { dirty: true });
-      if (audio) await loadAudioFromBytes(audio.bytes);
-      clearHistory();
-      return;
     }
-    // First run — start with an empty song. The user can import a .zip to populate.
+    // First run (no saved draft) starts with an empty song; the user can import a .zip to populate.
     clearHistory();
+    restored = true;
   });
 
   onDestroy(() => {
@@ -144,43 +143,66 @@
     transport.unload();
   });
 
-  // Whenever the chart's audio bytes change (a new import), rehydrate the transport.
-  // The Import path calls loadAudioFromBytes directly, but a draft load via the Drafts panel
-  // doesn't go through onMount — watch the IndexedDB key indirectly via dirtyTick + audio fetch.
+  // Whenever the chart's audio bytes change, rehydrate the transport. Every path that changes
+  // them (zip/.ogg import, draft load, the startup restore) writes IndexedDB and then bumps
+  // dirtyTick, so this effect is the one place audio gets loaded — watch the IndexedDB key
+  // indirectly via dirtyTick + audio fetch.
   // Dedupe by filename + byteLength AND transport.isLoaded(): newProject and decode failures call
   // transport.unload() externally, and without the isLoaded check the stale key would block a
   // legitimate re-import of the same file (player gets stuck at 0:00 / 0:00).
   let lastAudioKey = $state('');
+  // This effect re-runs on every chart edit, and transport.isLoaded() is false both while a decode
+  // is in flight and after one fails. Without these two keys each edit made during a decode
+  // started another decode of the same bytes, and audio the browser can't decode re-alerted on
+  // every edit (and again on every reload, since the bytes stay in IndexedDB).
+  let loadingAudioKey = '';
+  let failedAudioKey = '';
   $effect(() => {
     void $dirtyTick;
     void $chart.song.Audio;
     void (async () => {
       const audio = await getAudio(CURRENT_ID).catch(() => undefined);
       if (!audio || audio.bytes.byteLength === 0) {
-        if (transport.isLoaded()) {
+        if (transport.isLoaded() || loadingAudioKey) {
           transport.unload();
           durationSec = 0;
           setAudioReady(false);
         }
         lastAudioKey = '';
+        loadingAudioKey = '';
+        failedAudioKey = '';
         return;
       }
       const key = `${audio.filename}::${audio.bytes.byteLength}`;
+      if (key === loadingAudioKey || key === failedAudioKey) return;
       if (key === lastAudioKey && transport.isLoaded()) return;
       lastAudioKey = key;
-      await loadAudioFromBytes(audio.bytes);
+      loadingAudioKey = key;
+      const result = await loadAudioFromBytes(audio.bytes);
+      if (loadingAudioKey === key) loadingAudioKey = '';
+      if (result === 'failed') failedAudioKey = key;
+      else if (result === 'ok') failedAudioKey = '';
     })();
   });
+
+  // Set once onMount has put the saved chart (if any) into the store. Until then the store holds
+  // the blank starting chart, and autosaving that would overwrite the saved one.
+  let restored = $state(false);
 
   // Autosave on every dirty tick.
   $effect(() => {
     void $dirtyTick;
     const c = $chart;
-    if (!c.song) return;
+    if (!restored || !c.song) return;
     scheduleAutosave({ song: c.song, levels: c.levels });
   });
 
   async function newProject() {
+    // New wipes the chart, the stored audio/icon and the undo history, and autosave then
+    // overwrites the working copy — nothing brings it back, so ask first (as draft load does).
+    if (hasUnsavedWork() && !confirm('Starting a new project will discard your current unsaved work. Continue?')) {
+      return;
+    }
     flushNow();
     // Drop the IDB audio first — otherwise the audio rehydrate $effect (triggered by setChart's
     // dirtyTick bump) finds the leftover bytes and reloads them straight back into the transport.
