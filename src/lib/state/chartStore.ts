@@ -4,7 +4,7 @@ import { emptySong } from '../model/song';
 import type { LevelJson } from '../model/level';
 import { emptyLevel, SUPPORTED_LEVELS } from '../model/level';
 import { newId } from '../model/notes';
-import { clearSelection } from './editorStore';
+import { clearSelection, setPlayhead } from './editorStore';
 import type { ImportedMod } from '../io/import';
 
 export interface ChartState {
@@ -56,8 +56,11 @@ export const activeLevel: Readable<LevelJson | null> = derived(chart, ($c) => {
 });
 
 export function setChart(next: ChartState, opts: { dirty?: boolean } = {}): void {
-  // Selection holds note ids from the previous chart; they don't apply to the new one.
+  // Selection holds note ids from the previous chart; they don't apply to the new one. Neither
+  // does the playhead: left alone it sits at the old project's tick (possibly past the new
+  // song's end) while the transport and time readout have gone back to 0.
   clearSelection();
+  setPlayhead(0);
   chart.set(next);
   bump();
   // bump() leaves dirty=true; callers that are loading a clean snapshot (fresh import, named

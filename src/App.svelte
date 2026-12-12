@@ -185,6 +185,21 @@
     })();
   });
 
+  // Each level has its own tempo map and ScoreOffset, so the same tick is a different moment of
+  // the song in another level. On a level switch keep the audio position and re-derive the tick,
+  // or the canvas shows one place while the time readout and scrollbar show another. (While
+  // playing, the rAF loop already does this every frame.)
+  let lastLevelPath: string | null = null;
+  $effect(() => {
+    const path = $chart.activeLevelPath;
+    if (path === lastLevelPath) return;
+    lastLevelPath = path;
+    const lvl = path ? $chart.levels[path] : null;
+    if (!lvl || !transport.isLoaded() || transport.isPlaying()) return;
+    const map = buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents);
+    setPlayhead(Math.max(0, secondsToTick(transport.songSeconds(), map, lvl.ScoreOffset)));
+  });
+
   // Set once onMount has put the saved chart (if any) into the store. Until then the store holds
   // the blank starting chart, and autosaving that would overwrite the saved one.
   let restored = $state(false);

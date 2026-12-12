@@ -22,8 +22,11 @@ export function snapTick(
   const step = SNAP_DIVISIONS[division];
   const anchor = mostRecentTsTick(tick, initTs, changes);
   const rel = tick - anchor;
-  const snappedRel = Math.round(rel / step) * step;
-  return anchor + snappedRel;
+  const snapped = anchor + Math.round(rel / step) * step;
+  // Rounding up can carry past the next time-signature change, whose segment has its own anchor —
+  // the result would sit on no grid line at all. The change tick itself is always a grid line.
+  const next = changes.find((c) => c.Tick > tick);
+  return next && snapped > next.Tick ? next.Tick : snapped;
 }
 
 export function mostRecentTsTick(

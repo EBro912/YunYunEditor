@@ -13,6 +13,7 @@
     type DraftMeta,
   } from '../../lib/storage/drafts';
   import { get } from 'svelte/store';
+  import { transport } from '../../lib/audio/engine';
   import { chart, loadFromImport, hasUnsavedWork, markClean } from '../../lib/state/chartStore';
   import { putAudio, getAudio, deleteAudio } from '../../lib/storage/audioStore';
   import { putImage, getImage, deleteImage } from '../../lib/storage/imageStore';
@@ -107,6 +108,9 @@
     };
     reassignNoteIds(d);
     loadFromImport(mod);
+    // Same audio file as the current project → the transport isn't reloaded; rewind it to match
+    // the playhead loadFromImport just reset.
+    transport.seek(0);
     // Loading a draft replaces both chart and audio — old history entries refer to the previous
     // project's audio, which we just overwrote in IDB. Drop them to keep undo coherent.
     clearHistory();

@@ -45,7 +45,7 @@
   }
 
   function onThumbMouseDown(e: MouseEvent) {
-    if (safeDuration <= 0) return;
+    if (e.button !== 0 || safeDuration <= 0) return;
     e.preventDefault();
     e.stopPropagation();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -55,7 +55,7 @@
   }
 
   function onTrackMouseDown(e: MouseEvent) {
-    if (safeDuration <= 0) return;
+    if (e.button !== 0 || safeDuration <= 0) return;
     if (!trackEl) return;
     const rect = trackEl.getBoundingClientRect();
     // Clicking on the track jumps so the thumb is centered on the click point.
@@ -69,6 +69,12 @@
 
   function onWindowMouseMove(e: MouseEvent) {
     if (!drag || !trackEl) return;
+    // The button came up somewhere we never heard about (a context menu or another window
+    // swallowed the mouseup). Without this the thumb stays glued to the unpressed pointer.
+    if ((e.buttons & 1) === 0) {
+      onWindowMouseUp();
+      return;
+    }
     const rect = trackEl.getBoundingClientRect();
     const trackY = e.clientY - rect.top - drag.offsetY;
     onSeek(secFromTrackY(trackY));

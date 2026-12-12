@@ -11,6 +11,7 @@
   import { SUPPORTED_LEVELS } from '../../lib/model/level';
   import { dedupeStackedNotes } from '../../lib/model/occupancy';
   import { editor } from '../../lib/state/editorStore';
+  import { transport } from '../../lib/audio/engine';
 
   let dragOver = $state(false);
   // dragenter/dragleave bubble for every nested element transition; track depth so the overlay
@@ -67,6 +68,9 @@
         await deleteImage(CURRENT_ID).catch(() => undefined);
       }
       loadFromImport(mod);
+      // loadFromImport put the playhead at 0. When the new mod reuses the same audio file the
+      // transport isn't reloaded, so move it to the start explicitly.
+      transport.seek(0);
       // History snapshots only carry chart state. After a fresh import the previous history
       // refers to a different audio file, so undo could pair the old chart with the new audio.
       clearHistory();
