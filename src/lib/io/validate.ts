@@ -48,6 +48,7 @@ export function validateForExport(
   opts?: { audioDurationSec?: number },
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  const audioDurationSec = opts?.audioDurationSec ?? 0;
 
   for (const k of REQUIRED_SONG_FIELDS) {
     const v = song[k];
@@ -57,6 +58,16 @@ export function validateForExport(
   }
   if (!Array.isArray(song.Levels) || song.Levels.length === 0) {
     issues.push({ severity: 'error', message: 'song.json: at least one level required' });
+  }
+  // PreviewTime is a C# float. NaN/Infinity serialize as null, which fails the loader's parse of
+  // the whole song.json — so this has to block, not warn.
+  if (typeof song.PreviewTime !== 'number' || !Number.isFinite(song.PreviewTime) || song.PreviewTime < 0) {
+    issues.push({ severity: 'error', message: 'song.json: PreviewTime must be a number of seconds, 0 or greater' });
+  } else if (audioDurationSec > 0 && song.PreviewTime >= audioDurationSec) {
+    issues.push({
+      severity: 'warning',
+      message: `song.json: PreviewTime ${song.PreviewTime}s is at or past the end of the audio (${audioDurationSec.toFixed(1)}s) — the game will preview from the start instead`,
+    });
   }
   if (!hasAudio) {
     issues.push({ severity: 'error', message: 'audio: no .ogg file loaded' });
@@ -186,7 +197,7 @@ export function validateForExport(
     }
     // Notes whose head starts after the audio ends never spawn in-game — the chart just runs
     // out of song. Tails past the end are fine (the hold simply gets cut off).
-    const dur = opts?.audioDurationSec ?? 0;
+    const dur = audioDurationSec;
     if (dur > 0) {
       const maxTick = secondsToTick(dur, buildTempoMap(lvl.InitBpm, lvl.BpmChangeEvents), lvl.ScoreOffset);
       const past = [...lvl.SingleNotes, ...lvl.HoldNotes, ...lvl.RushNotes].filter((n) => n.Tick > maxTick).length;

@@ -141,8 +141,8 @@ export function parseSongJson(text: string): SongJson {
     if (typeof ref.Path !== 'string') throw new ImportError(`song.json: Levels[${i}].Path must be a string`);
   }
   // Construct an explicit SongJson rather than passing raw through; normalizeSong applies the
-  // lenient 0.4.1-field coercion (ListArtist/Icon → "" when missing, since pre-0.4.1 mods omit
-  // them) — shared with the draft-load path so the rule lives in one place.
+  // lenient coercion for fields older mods omit (ListArtist/Icon → "", PreviewTime → 0) — shared
+  // with the draft-load path so the rule lives in one place.
   return normalizeSong({
     ID: raw.ID as string,
     Audio: raw.Audio as string,
@@ -153,6 +153,7 @@ export function parseSongJson(text: string): SongJson {
     Composer: raw.Composer as string,
     Arranger: raw.Arranger as string,
     Icon: raw.Icon as string,
+    PreviewTime: raw.PreviewTime as number,
     Levels: raw.Levels as unknown as SongJson['Levels'],
   });
 }

@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parseSongJson, parseLevelJson } from '../src/lib/io/import';
 import { stringifySong, stringifyLevel } from '../src/lib/io/export';
+import { normalizePreviewTime } from '../src/lib/model/song';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const exampleDir = resolve(here, '..', 'Example');
@@ -77,6 +78,34 @@ let failures = 0;
     console.error('song.json round-trip FAILED');
     failures += 1;
   }
+}
+
+// PreviewTime (loader 1.5.0) is a C# float the loader fails to parse if it is ever null, and
+// pre-1.5.0 mods don't carry it at all.
+{
+  const check = (ok: boolean, what: string) => {
+    if (!ok) {
+      console.error(`PreviewTime: ${what}`);
+      failures += 1;
+    }
+  };
+  const original = JSON.parse(readFile('song.json')) as Record<string, unknown>;
+  check(typeof original.PreviewTime === 'number', 'Example/song.json should carry a PreviewTime');
+
+  const { PreviewTime: _dropped, ...legacy } = original;
+  check(parseSongJson(JSON.stringify(legacy)).PreviewTime === 0, 'a song.json without the key should import as 0');
+
+  for (const bad of [NaN, -1, '3', null, Infinity, undefined]) {
+    check(normalizePreviewTime(bad) === 0, `normalizePreviewTime(${String(bad)}) should be 0`);
+  }
+  check(normalizePreviewTime(12.34567) === 12.346, 'values should round to milliseconds');
+
+  const emitted = stringifySong({ ...parseSongJson(readFile('song.json')), PreviewTime: 30 });
+  check(/"PreviewTime": 30\.0,/.test(emitted), 'a whole number should be written with a trailing .0');
+  check(
+    emitted.indexOf('"PreviewTime"') > 0 && emitted.indexOf('"PreviewTime"') < emitted.indexOf('"Levels"'),
+    'the key should be written before Levels',
+  );
 }
 
 // Each unique level file — uses parseLevelJson + stringifyLevel. Strip `id` before comparing

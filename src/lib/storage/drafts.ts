@@ -50,9 +50,9 @@ export function readDraft(id: string): DraftChart | null {
       lvl.TimeSignature?.sort((a, b) => a.Tick - b.Tick);
       lvl.PhaseChangeEvents?.sort((a, b) => a.Tick - b.Tick);
     }
-    // Drafts/current autosaves written before loader 0.4.1 carry no ListArtist/Icon. Normalize
-    // here (same coercion as zip import) so a revived draft can't export a song.json missing a
-    // field the loader rejects.
+    // Drafts/current autosaves written by an older editor carry no ListArtist/Icon/PreviewTime.
+    // Normalize here (same coercion as zip import) so a revived draft can't export a song.json
+    // missing a field the loader rejects.
     return { ...parsed, song: normalizeSong(parsed.song ?? emptySong()) };
   } catch {
     return null;

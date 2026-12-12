@@ -8,6 +8,7 @@
 	"Lyricist": "Example Lyricist",
 	"Composer": "Unknown",
 	"Arranger": "Unknown",
+	"PreviewTime": 0.0,
 	"Levels": [
 		{
 			"Editor": "John Editor",
