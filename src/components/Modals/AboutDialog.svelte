@@ -21,7 +21,7 @@
         'The selection box now stays attached to the chart while scrolling or zooming mid-drag, so you can box-select more than one screen of notes.',
         'Starting a new project or importing a mod now asks before discarding unsaved work.',
         'Export now checks that the audio and icon files are actually present, and no longer exports a Difficulty or icon reference the game would reject.',
-        'Fixed a reload shortly after opening the editor being able to overwrite the autosaved audio, and an endless error popup when the saved audio could not be decoded.',
+        'Fixed a reload shortly after opening the editor being able to wipe the autosaved project, and an endless error popup when the saved audio could not be decoded.',
         'Fixed moving a group of notes against the start of the chart or the edge lanes squashing them together.',
         'Fixed clicking a note in a multi-selection deselecting the others, which made dragging a group impossible.',
         'Fixed right and middle mouse clicks placing notes, and a drag getting stuck after the mouse button was released outside the window.',

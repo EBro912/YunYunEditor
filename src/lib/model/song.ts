@@ -29,12 +29,16 @@ export interface SongJson {
   Levels: SongLevelRef[];
 }
 
+// No song is a day long. The bound keeps absurd input (1e21 typed into the field) inside the range
+// JavaScript prints as plain digits; past it the value would reach song.json in exponent form.
+export const MAX_PREVIEW_TIME = 86400;
+
 // Anything that isn't a usable preview position (missing, non-numeric, NaN, negative) becomes 0,
 // which the loader reads as "preview from the start". Rounded to milliseconds so float noise from
 // tick→seconds math doesn't end up in song.json.
 export function normalizePreviewTime(v: unknown): number {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return 0;
-  return Math.round(v * 1000) / 1000;
+  return Math.min(MAX_PREVIEW_TIME, Math.round(v * 1000) / 1000);
 }
 
 // The loader reads Difficulty into a C# int: null or a fractional value fails the whole song.json

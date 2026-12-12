@@ -6,6 +6,7 @@
   import { CURRENT_ID } from '../../lib/storage/drafts';
   import { validateForExport, type ValidationIssue } from '../../lib/io/validate';
   import { transport } from '../../lib/audio/engine';
+  import { editor } from '../../lib/state/editorStore';
 
   interface Props {
     open: boolean;
@@ -26,24 +27,34 @@
   async function preflight(c: typeof $chart): Promise<void> {
     const token = ++checkToken;
     checking = true;
-    const [audio, icon] = await Promise.all([
-      getAudio(CURRENT_ID).catch(() => undefined),
-      getImage(CURRENT_ID).catch(() => undefined),
-    ]);
-    if (token !== checkToken) return;
-    lastIssues = validateForExport(c.song, new Map(Object.entries(c.levels)), !!audio, {
-      audioDurationSec: transport.duration(),
-      hasIcon: !!icon,
-    });
-    checking = false;
+    try {
+      const [audio, icon] = await Promise.all([
+        getAudio(CURRENT_ID).catch(() => undefined),
+        getImage(CURRENT_ID).catch(() => undefined),
+      ]);
+      if (token !== checkToken) return;
+      lastIssues = validateForExport(c.song, new Map(Object.entries(c.levels)), !!audio, {
+        audioDurationSec: transport.duration(),
+        hasIcon: !!icon,
+      });
+    } finally {
+      if (token === checkToken) checking = false;
+    }
   }
 
+  let wasOpen = false;
   $effect(() => {
     if (open) {
       const c = $chart;
+      // The duration-based warnings need the decoded audio; re-check when a decode finishes
+      // while the dialog is open.
+      void $editor.audioVersion;
       folderName = sanitizeFolderName(c.song.ID || 'mod');
+      // Don't show the previous visit's issues while this one is being checked.
+      if (!wasOpen) lastIssues = [];
       void preflight(c);
     }
+    wasOpen = open;
   });
 
   async function exportZip() {

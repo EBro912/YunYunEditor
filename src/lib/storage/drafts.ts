@@ -116,6 +116,20 @@ export function writeCurrent(chart: DraftChart): void {
   writeDraft(CURRENT_ID, chart);
 }
 
+// Copies the raw working copy to a side key and returns that key (null if there was nothing to
+// keep or no room for it). For a working copy that failed to restore, since autosave overwrites it.
+export function quarantineCurrent(): string | null {
+  const raw = localStorage.getItem(CHART_KEY(CURRENT_ID));
+  if (raw === null) return null;
+  const key = `${CHART_KEY(CURRENT_ID)}.unreadable`;
+  try {
+    localStorage.setItem(key, raw);
+    return key;
+  } catch {
+    return null;
+  }
+}
+
 export function newDraftId(): string {
   return newId();
 }

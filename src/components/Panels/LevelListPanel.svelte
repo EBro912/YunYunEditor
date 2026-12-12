@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { releaseFocusOnPick } from '../../lib/releaseFocusOnPick';
   import {
     chart,
     setActiveLevel,
@@ -134,6 +135,7 @@
           title="file path (commits on blur)"
         />
         <select
+          use:releaseFocusOnPick
           class="slot-edit mono"
           value={lvlFile?.Level ?? ''}
           onchange={(e) => {
@@ -205,6 +207,7 @@
     disabled={freeLevels.length === 0}
   />
   <select
+    use:releaseFocusOnPick
     class="lv mono"
     bind:value={nextLevel}
     disabled={freeLevels.length === 0}

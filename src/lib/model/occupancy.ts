@@ -93,23 +93,21 @@ export function shiftSelectedNotes(
 
   const move = <T extends { id?: string; Tick: number; Lane: number }>(n: T): T =>
     selected(n) ? { ...n, Tick: n.Tick + dT, Lane: n.Lane + dL } : n;
-  const moveSimple = move;
-  const moveRush = move;
 
   if (opts.preventDuplicates) {
     const occupied = occupiedCells(lvl, ids);
     const candidates: Candidate[] = [];
-    for (const n of lvl.SingleNotes) if (selected(n)) { const m = moveSimple(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'single' }); }
-    for (const n of lvl.HoldNotes) if (selected(n)) { const m = moveSimple(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'hold' }); }
-    for (const n of lvl.RushNotes) if (selected(n)) { const m = moveRush(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'rush' }); }
+    for (const n of lvl.SingleNotes) if (selected(n)) { const m = move(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'single' }); }
+    for (const n of lvl.HoldNotes) if (selected(n)) { const m = move(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'hold' }); }
+    for (const n of lvl.RushNotes) if (selected(n)) { const m = move(n); candidates.push({ Tick: m.Tick, Lane: m.Lane, kind: 'rush' }); }
     if (anyCollision(candidates, occupied)) return null;
   }
 
   return {
     ...lvl,
-    SingleNotes: lvl.SingleNotes.map(moveSimple),
-    HoldNotes: lvl.HoldNotes.map(moveSimple),
-    RushNotes: lvl.RushNotes.map(moveRush),
+    SingleNotes: lvl.SingleNotes.map(move),
+    HoldNotes: lvl.HoldNotes.map(move),
+    RushNotes: lvl.RushNotes.map(move),
   };
 }
 

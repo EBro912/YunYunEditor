@@ -29,7 +29,8 @@ function open(): Promise<IDBDatabase> {
       const db = req.result;
       // A newer build of the editor in another tab wants to upgrade the schema. Holding this
       // connection open would block its open() forever (and with it that tab's audio restore), so
-      // let go; the next read/write here reopens.
+      // let go. This tab can't reopen at its older version, so its audio/icon storage stays
+      // unavailable until it is reloaded onto the new build.
       db.onversionchange = () => {
         db.close();
         dbPromise = null;

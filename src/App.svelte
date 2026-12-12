@@ -16,8 +16,8 @@
   import { get } from 'svelte/store';
   import { undo, redo, pushHistory, clearHistory } from './lib/state/history';
   import { copySelection, pasteAtPlayhead } from './lib/state/clipboard';
-  import { readCurrent, CURRENT_ID, reassignNoteIds } from './lib/storage/drafts';
-  import { getAudio, deleteAudio } from './lib/storage/audioStore';
+  import { readCurrent, quarantineCurrent, CURRENT_ID, reassignNoteIds } from './lib/storage/drafts';
+  import { getAudio, deleteAudio, audioWriteCount } from './lib/storage/audioStore';
   import { deleteImage } from './lib/storage/imageStore';
   import { scheduleAutosave, flushNow, setupBeforeUnloadFlush } from './lib/storage/autosave';
   import { emptySong } from './lib/model/song';
@@ -115,20 +115,34 @@
     // enough for autosave (or a quick second reload's beforeunload) to write it over the saved
     // one. The audio and icon bytes are picked up from IndexedDB afterwards by the rehydrate
     // effect below and by the Song panel.
-    const cur = readCurrent();
-    if (cur) {
-      reassignNoteIds(cur);
-      const mod: ImportedMod = {
-        song: cur.song,
-        levels: new Map(Object.entries(cur.levels)),
-        audio: { filename: cur.song.Audio || 'audio.ogg', mime: 'audio/ogg', bytes: new ArrayBuffer(0) },
-        icon: null,
-        modFolderName: cur.song.ID || 'mod',
-        warnings: [],
-      };
-      // Mark the autoloaded cache as dirty: it's unsaved work that lives only in localStorage.
-      // A subsequent draft load would clobber it, so the Drafts panel needs to prompt.
-      loadFromImport(mod, { dirty: true });
+    try {
+      const cur = readCurrent();
+      if (cur) {
+        reassignNoteIds(cur);
+        const mod: ImportedMod = {
+          song: cur.song,
+          levels: new Map(Object.entries(cur.levels)),
+          audio: { filename: cur.song.Audio || 'audio.ogg', mime: 'audio/ogg', bytes: new ArrayBuffer(0) },
+          icon: null,
+          modFolderName: cur.song.ID || 'mod',
+          warnings: [],
+        };
+        // Mark the autoloaded cache as dirty: it's unsaved work that lives only in localStorage.
+        // A subsequent draft load would clobber it, so the Drafts panel needs to prompt.
+        loadFromImport(mod, { dirty: true });
+      }
+    } catch (err) {
+      // A working copy that parses but can't be applied (damaged or hand-edited storage) used to
+      // throw out of here before `restored` was set, which left autosave off for the whole
+      // session with no sign of it. Start blank instead, and set the damaged copy aside first:
+      // the next autosave replaces it.
+      console.error('autosave restore failed', err);
+      const kept = quarantineCurrent();
+      setChart({ song: emptySong(), levels: {}, activeLevelPath: null });
+      alert(
+        'Your autosaved project could not be restored because its saved data is damaged. A blank project was started.' +
+          (kept ? `\n\nThe damaged data was kept in this browser's local storage under "${kept}".` : ''),
+      );
     }
     // First run (no saved draft) starts with an empty song; the user can import a .zip to populate.
     clearHistory();
@@ -173,11 +187,16 @@
         failedAudioKey = '';
         return;
       }
-      const key = `${audio.filename}::${audio.bytes.byteLength}`;
+      // The write count is part of the key so that importing the same undecodable file again is
+      // a new attempt (and a new alert) rather than silence; plain chart edits don't write audio.
+      const key = `${audio.filename}::${audio.bytes.byteLength}::${audioWriteCount(CURRENT_ID)}`;
       if (key === loadingAudioKey || key === failedAudioKey) return;
       if (key === lastAudioKey && transport.isLoaded()) return;
       lastAudioKey = key;
       loadingAudioKey = key;
+      // Not ready while the new audio decodes: this also bumps audioVersion, so a Detect BPM
+      // result from the previous song can't be applied to this one during the decode.
+      setAudioReady(false);
       const result = await loadAudioFromBytes(audio.bytes);
       if (loadingAudioKey === key) loadingAudioKey = '';
       if (result === 'failed') failedAudioKey = key;
@@ -288,6 +307,8 @@
   const SNAP_LIST = (Object.keys(SNAP_DIVISIONS) as SnapDivision[]).sort(
     (a, b) => SNAP_DIVISIONS[b] - SNAP_DIVISIONS[a],
   );
+
+  const LAYOUT_CHARS = new Set(['[', ']', '<', '>', ',', '.', '?']);
 
   // Controls that take typed text keep their keystrokes. Checkboxes, sliders and buttons don't:
   // counting every <input> as a text field left Space and all other shortcuts dead after clicking
@@ -405,7 +426,11 @@
 
     // Everything below is a bare-key shortcut. With a modifier held it is the browser's (Ctrl+D,
     // Ctrl+L, Alt+D, Ctrl+K…) — without this they placed notes and swallowed the browser action.
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Punctuation is the exception: it is matched by the character typed, and many layouts only
+    // reach [ ] < > through Option (macOS) or AltGr (which Windows reports as Ctrl+Alt). There the
+    // modifier is part of typing the key, not a chord.
+    const typedWithAlt = e.altKey && !e.metaKey && LAYOUT_CHARS.has(e.key);
+    if ((e.ctrlKey || e.metaKey || e.altKey) && !typedWithAlt) return;
 
     if (e.key === ' ' || e.code === 'Space') {
       e.preventDefault();

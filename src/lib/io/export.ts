@@ -99,7 +99,10 @@ function stringifyJsonWithDoubles(obj: unknown, indent: string): string {
   const json = JSON.stringify(
     obj,
     (key, value) => {
-      if (DOUBLE_FIELDS.has(key) && typeof value === 'number' && Number.isInteger(value)) {
+      // From 1e21 up JavaScript prints exponent form ("1e+21"), which the placeholder pattern
+      // below doesn't match — the field would be left in the file as a quoted string. Exponent
+      // form is already a valid double literal, so those go through as plain numbers.
+      if (DOUBLE_FIELDS.has(key) && typeof value === 'number' && Number.isInteger(value) && Math.abs(value) < 1e21) {
         return `${DOUBLE_PLACEHOLDER}${value}__`;
       }
       return value;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { releaseFocusOnPick } from '../../lib/releaseFocusOnPick';
   import { editor, setSnap, setSnapDivision, setZoom, setPlaybackRate, ZOOM_BASELINE_PPS } from '../../lib/state/editorStore';
   import { SNAP_DIVISIONS, type SnapDivision } from '../../lib/timing/snap';
   import { transport } from '../../lib/audio/engine';
@@ -235,6 +236,7 @@
       snap
     </label>
     <select
+      use:releaseFocusOnPick
       value={$editor.snapDivision}
       onchange={(e) => setSnapDivision((e.currentTarget as HTMLSelectElement).value as SnapDivision)}
     >

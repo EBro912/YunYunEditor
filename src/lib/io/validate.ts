@@ -128,7 +128,7 @@ export function validateForExport(
     }
     // Difficulty is a C# int: null (an emptied number field) or a fraction fails the loader's
     // parse of the whole song.json, not just this level.
-    if (!Number.isInteger(ref.Difficulty)) {
+    if (!Number.isInteger(ref.Difficulty) || Math.abs(ref.Difficulty) > 2147483647) {
       issues.push({ severity: 'error', message: `level entry for ${ref.Path}: Difficulty must be a whole number` });
     }
   }
