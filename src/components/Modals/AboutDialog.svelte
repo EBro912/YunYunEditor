@@ -15,6 +15,31 @@
 
   const changelog: ChangelogEntry[] = [
     {
+      version: '0.6.0',
+      changes: [
+        'Added support for the new "Preview start" field (PreviewTime), which sets where the in-game song preview begins. Type a time in seconds or use "Set from playhead". Requires YunYunLoader 1.5.0 or newer; older loaders ignore it.',
+        'The selection box now stays attached to the chart while scrolling or zooming mid-drag, so you can box-select more than one screen of notes.',
+        'Starting a new project or importing a mod now asks before discarding unsaved work.',
+        'Export now checks that the audio and icon files are actually present, and no longer exports a Difficulty or icon reference the game would reject.',
+        'Fixed a reload shortly after opening the editor being able to overwrite the autosaved audio, and an endless error popup when the saved audio could not be decoded.',
+        'Fixed moving a group of notes against the start of the chart or the edge lanes squashing them together.',
+        'Fixed clicking a note in a multi-selection deselecting the others, which made dragging a group impossible.',
+        'Fixed right and middle mouse clicks placing notes, and a drag getting stuck after the mouse button was released outside the window.',
+        'Fixed the playhead keeping its old position after loading a different project or switching levels.',
+        'Fixed browser shortcuts such as Ctrl+D and Ctrl+L placing notes, and keyboard shortcuts stopping after clicking a checkbox or slider.',
+        'Fixed "[" and "]" stepping through snap divisions out of order, and "<" / ">" nudging by a quarter beat instead of a full beat.',
+        'Fixed Escape not closing dialogs.',
+        'Fixed number fields (BPM, time signature, Difficulty, offset) rewriting themselves while typing, and the offset field refusing a minus sign.',
+        'Fixed deleting an event right after editing its tick removing the wrong event.',
+        'Fixed the audio before a positive offset being unreachable from pause.',
+        'Fixed hold and rush hit sounds going silent after seeking, pausing or changing speed mid-note.',
+        'Fixed the zoom buttons jumping the wrong way beyond the preset range, and unmute returning to full volume.',
+        'Fixed a stale "Detect BPM" result staying on screen after loading different audio.',
+        'Fixed undo and redo not marking the project as changed.',
+        'Updated dependencies.',
+      ],
+    },
+    {
       version: '0.5.0',
       changes: [
         'Added drag-select. With the Select tool, drag on empty space to box-select notes. Hold Shift to add to the current selection, or press Ctrl+A to select everything.',

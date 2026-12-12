@@ -10,7 +10,7 @@ A web-based visual chart editor for [YunYunLoader](https://github.com/EBro912/Yu
 
 1. Click the 'New' button to start a new song, or drag and drop a YunYunLoader mod `.zip` anywhere in the window or click **Import .zip** to start from an existing mod.
 2. To swap the audio track, click **Import audio** (or drop a `.ogg` file anywhere). The filename in `song.json`'s `Audio` field is updated automatically.
-3. Fill in the song metadata in the **Song** panel. **List Artist** is required and appears under the song title in the in-game song list. You can optionally pick an **Icon** image in `.png` or `.jpg` format, recommended 180×80 but any size is accepted.
+3. Fill in the song metadata in the **Song** panel. **List Artist** is required and appears under the song title in the in-game song list. You can optionally pick an **Icon** image in `.png` or `.jpg` format, recommended 180×80 but any size is accepted. **Preview start** sets where the in-game song preview begins, in seconds — type a value or click **Set from playhead** (requires YunYunLoader 1.5.0 or newer; leave it at 0 to preview from the start).
 4. Click the '+ Level' button to add a new level to your song. 
 5. Select a tool from **Tools** section and click on the track to add notes to the song. You can select and drag existing notes around by clicking on them once placed, or drag on empty space with the Select tool to box-select many notes at once (hold `Shift` to add to the selection). The **Note Counts** panel tracks how many notes of each type you've placed. You can also add events such as BPM changes, Time Signature changes, and Phase changes using the **Events** section — the **Detect BPM** button there estimates the song's tempo from the loaded audio.
 6. Save your progress as a draft in the **Drafts** panel. You can then come back later and load a draft to resume your work.
@@ -25,7 +25,7 @@ A web-based visual chart editor for [YunYunLoader](https://github.com/EBro912/Yu
 | `1` / `2` / `3` / `4`            | Single / Hold / Rush / Eraser tool      |
 | `V`                              | Select tool                             |
 | `S` / `D` / `K` / `L`            | Place note in lane 2 / 3 / 4 / 5 at playhead |
-| `[` / `]`                        | Halve / double snap division            |
+| `[` / `]`                        | Coarser / finer snap division           |
 | `Ctrl+Z` / `Ctrl+Shift+Z`        | Undo / redo                             |
 | `Ctrl+S`                         | Force autosave                          |
 | `Ctrl+E`                         | Open Export dialog                      |
