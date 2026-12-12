@@ -34,7 +34,9 @@
   }
   function bumpOffset(lvl: LevelJson, sign: -1 | 1) {
     pushHistory();
-    patchScoreOffset((lvl.ScoreOffset ?? 0) + sign * 0.001);
+    // Round to the millisecond: repeated float adds drift (nine +1ms steps gave
+    // 0.009000000000000001), and that value is what lands in the level JSON.
+    patchScoreOffset(Math.round(((lvl.ScoreOffset ?? 0) + sign * 0.001) * 1000) / 1000);
   }
 
   function resnapNotes(lvl: LevelJson, predicate: (id: string | undefined) => boolean): LevelJson {
@@ -166,7 +168,21 @@
         step={$editor.offsetInMs ? 1 : 0.001}
         value={offsetDisplayValue(lvl.ScoreOffset)}
         onfocus={() => pushHistory()}
-        oninput={(e) => patchScoreOffset(offsetFromInput(Number((e.currentTarget as HTMLInputElement).value)))}
+        oninput={(e) => {
+          // Only text the store would render back unchanged is applied while typing. "-" reports
+          // as "", and "-0" (on the way to "-0.25") parses to 0, which re-rendered the field as
+          // "0" and ate the minus sign. The rest is applied on change.
+          const raw = (e.currentTarget as HTMLInputElement).value.trim();
+          const n = Number(raw);
+          if (raw !== '' && Number.isFinite(n) && String(n) === raw) patchScoreOffset(offsetFromInput(n));
+        }}
+        onchange={(e) => {
+          const el = e.currentTarget as HTMLInputElement;
+          const n = Number(el.value);
+          const next = el.value.trim() !== '' && Number.isFinite(n) ? offsetFromInput(n) : lvl.ScoreOffset;
+          patchScoreOffset(next);
+          el.value = String(offsetDisplayValue(next));
+        }}
       />
       <button class="mini" onclick={() => bumpOffset(lvl, -1)} title="−1ms">−</button>
       <button class="mini" onclick={() => bumpOffset(lvl, +1)} title="+1ms">+</button>

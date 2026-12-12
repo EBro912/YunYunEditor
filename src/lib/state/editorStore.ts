@@ -11,6 +11,9 @@ export interface EditorState {
   selection: Set<string>; // note ids
   playheadTick: number;
   audioReady: boolean;
+  // Bumped on every audio load/unload, so UI holding something derived from the decoded audio
+  // (a Detect BPM result) can tell it now belongs to a different file.
+  audioVersion: number;
   // Behavior toggles surfaced in the Options panel. Persisted to localStorage so they survive reload.
   preventDuplicates: boolean;
   lockNotes: boolean;
@@ -40,6 +43,7 @@ const initial: EditorState = {
   selection: new Set(),
   playheadTick: 0,
   audioReady: false,
+  audioVersion: 0,
   preventDuplicates: true,
   lockNotes: false,
   mirrorPlacement: false,
@@ -204,7 +208,7 @@ export function setPlayhead(tick: number): void {
 }
 
 export function setAudioReady(v: boolean): void {
-  editor.update((s) => ({ ...s, audioReady: v }));
+  editor.update((s) => ({ ...s, audioReady: v, audioVersion: s.audioVersion + 1 }));
 }
 
 export function setPreventDuplicates(v: boolean): void {

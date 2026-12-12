@@ -48,12 +48,12 @@
     addLevel(ed, nextLevel, nextDifficulty);
   }
 
-  // Per keystroke, only a complete in-range whole number reaches the store: coercing a half-typed
-  // or empty field writes a fallback back into the input under the cursor (backspace on "5" then
-  // "12" used to give 112).
+  // Per keystroke, only a complete in-range whole number, written the way the store renders it,
+  // reaches the store: coercing a half-typed or empty field writes a fallback back into the input
+  // under the cursor (backspace on "5" then "12" used to give 112).
   function typeDifficulty(idx: number, raw: string): void {
     const n = Number(raw);
-    if (raw.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= 20) patchLevelRef(idx, { Difficulty: n });
+    if (String(n) === raw.trim() && Number.isInteger(n) && n >= 1 && n <= 20) patchLevelRef(idx, { Difficulty: n });
   }
   function commitDifficulty(idx: number, el: HTMLInputElement): void {
     const v = el.value.trim() === '' ? $chart.song.Levels[idx]?.Difficulty : clampDifficulty(el.value);

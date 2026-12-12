@@ -1,5 +1,6 @@
 <script lang="ts">
   import { activeLevel, patchActiveLevel } from '../../lib/state/chartStore';
+  import { get } from 'svelte/store';
   import { editor } from '../../lib/state/editorStore';
   import { pushHistory } from '../../lib/state/history';
   import { snapTick } from '../../lib/timing/snap';
@@ -18,6 +19,9 @@
   let detectState = $state<'idle' | 'busy' | 'done' | 'error'>('idle');
   let detectResult = $state<BpmDetectResult | null>(null);
   let detectError = $state('');
+  // editor.audioVersion the result was measured on. A result (and its Apply button) from the
+  // previous song must not linger after an import or draft load swaps the audio.
+  let detectFor = $state(-1);
 
   function confidenceLabel(c: number): string {
     if (c >= 0.5) return 'high confidence';
@@ -28,10 +32,16 @@
   async function runDetectBpm() {
     const buf = transport.getAudioBuffer();
     if (!buf || detectState === 'busy') return;
+    const version = get(editor).audioVersion;
     detectState = 'busy';
     detectResult = null;
+    detectFor = version;
     try {
       const res = await detectBpm(buf);
+      if (get(editor).audioVersion !== version) {
+        detectState = 'idle';
+        return;
+      }
       if (!res) {
         detectError = 'Could not detect a steady tempo in this audio.';
         detectState = 'error';
@@ -47,7 +57,7 @@
 
   function applyDetectedBpm() {
     const lvl = $activeLevel;
-    if (!lvl || !detectResult) return;
+    if (!lvl || !detectResult || detectFor !== $editor.audioVersion) return;
     pushHistory();
     patchActiveLevel({ InitBpm: { ...lvl.InitBpm, Bpm: detectResult.bpm } });
   }
@@ -58,26 +68,82 @@
     return Math.max(0, snapTick(t, lvl.InitTimeSignature, lvl.TimeSignature, $editor.snapDivision));
   }
 
+  // Field parsers. null means "not a usable value (yet)": empty, half-typed, or out of range. The
+  // store is only ever patched with a real value, and the field is put back in step with the
+  // store when the edit is committed (resync). Coercing garbage to a fallback on every keystroke
+  // wrote that fallback into the field under the cursor: backspacing "90" to empty turned it into
+  // "1", and typing 85 then produced 185.
+
   // Time-signature numerator/denominator feed barTicks() = TPQN*num*4/den, which the grid loop
-  // increments by. Zero, negative, or non-finite values can hang or break rendering, so coerce
-  // raw input to a positive integer and fall back to 1 on garbage.
-  function toPositiveInt(v: string): number {
-    const n = Math.floor(Number(v));
-    return Number.isFinite(n) && n >= 1 ? n : 1;
+  // increments by. Zero, negative, or non-finite values can hang or break rendering.
+  function parsePositiveInt(v: string): number | null {
+    const n = Number(v);
+    return v.trim() !== '' && Number.isInteger(n) && n >= 1 ? n : null;
   }
 
   // Ticks are non-negative integers; a negative tick (reachable via the spinbox down-arrow)
-  // desyncs every downstream timing lookup. Clamp garbage / negatives to 0.
-  function toTick(v: string): number {
-    const n = Math.floor(Number(v));
-    return Number.isFinite(n) && n >= 0 ? n : 0;
+  // desyncs every downstream timing lookup.
+  function parseTick(v: string): number | null {
+    const n = Number(v);
+    return v.trim() !== '' && Number.isInteger(n) && n >= 0 ? n : null;
   }
 
   // Bpm feeds bpmToSpt() = 60 / (bpm * TPQN): zero or negative produces Infinity / reversed
-  // time and corrupts the tempo map. Keep it strictly positive; fall back to 1 on garbage.
-  function toPositiveBpm(v: string): number {
+  // time and corrupts the tempo map.
+  function parsePositiveBpm(v: string): number | null {
     const n = Number(v);
-    return Number.isFinite(n) && n > 0 ? n : 1;
+    return v.trim() !== '' && Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  // While typing, a value only goes to the store if the store would render it back as the exact
+  // text in the field. "120.0" on the way to "120.05" parses to 120, and patching that re-renders
+  // the field as "120" — the ".0" disappears under the cursor. Anything else waits for commit.
+  function typed(e: Event, parse: (v: string) => number | null, apply: (n: number) => void): void {
+    const raw = (e.currentTarget as HTMLInputElement).value.trim();
+    const n = parse(raw);
+    if (n !== null && String(n) === raw) apply(n);
+  }
+  // On change (blur / Enter): apply whatever valid value is in the field. Returns it, or null when
+  // the text isn't usable and the field should fall back to the stored value.
+  function commitTyped(e: Event, parse: (v: string) => number | null, apply: (n: number) => void): number | null {
+    const n = parse((e.currentTarget as HTMLInputElement).value);
+    if (n !== null) apply(n);
+    return n;
+  }
+  function resync(e: Event, v: number): void {
+    (e.currentTarget as HTMLInputElement).value = String(v);
+  }
+
+  // Rows are keyed by the identity of their event, carried across edits, so a row's DOM follows
+  // its event when the list re-sorts. Keyed by index, the sort that runs when a Tick edit commits
+  // swapped the events under the rows: focus, and the ✕ under the mouse, ended up on a different
+  // event than the one the user was working on.
+  const rowKeys = new WeakMap<object, number>();
+  let nextRowKey = 0;
+  function rowKey(ev: object): number {
+    let k = rowKeys.get(ev);
+    if (k === undefined) {
+      k = nextRowKey++;
+      rowKeys.set(ev, k);
+    }
+    return k;
+  }
+  function carryKey<T extends object>(from: T, to: T): T {
+    rowKeys.set(to, rowKey(from));
+    return to;
+  }
+  // Row handlers find their event by key, never by a captured index. Deleting a row removes its
+  // focused field, the browser then fires that field's change event, and an index-addressed
+  // handler would apply the stale edit to whichever event had shifted into that slot. -1 means
+  // the event is gone and the handler has nothing to do.
+  function indexOfRow(arr: readonly object[], ev: object): number {
+    const k = rowKeys.get(ev);
+    return k === undefined ? -1 : arr.findIndex((x) => rowKeys.get(x) === k);
+  }
+  // On the ✕ buttons: stop the press from pulling focus out of a Tick field mid-edit. That blur
+  // commits and re-sorts the list between mousedown and mouseup, so the click never lands.
+  function keepFocus(e: MouseEvent): void {
+    e.preventDefault();
   }
 
   // Last event strictly before `tick`. New events inherit values from the segment they're being
@@ -157,11 +223,13 @@
     const next: Marker = { Tick: tick, Label: '', Note: '' };
     patchActiveLevel({ Markers: [...markersOf(lvl), next].sort((a, b) => a.Tick - b.Tick) });
   }
-  function patchMarkerAt(idx: number, field: keyof Marker, v: string | number) {
+  function patchMarkerAt(mk: Marker, field: keyof Marker, v: string | number) {
     const lvl = $activeLevel;
     if (!lvl) return;
     const arr = markersOf(lvl).slice();
-    arr[idx] = { ...arr[idx], [field]: v };
+    const idx = indexOfRow(arr, mk);
+    if (idx < 0) return;
+    arr[idx] = carryKey(arr[idx], { ...arr[idx], [field]: v });
     patchActiveLevel({ Markers: arr });
   }
   function commitMarkerSort() {
@@ -170,9 +238,11 @@
     const arr = markersOf(lvl).slice().sort((a, b) => a.Tick - b.Tick);
     patchActiveLevel({ Markers: arr });
   }
-  function deleteMarkerAt(idx: number) {
+  function deleteMarkerAt(mk: Marker) {
     const lvl = $activeLevel;
     if (!lvl) return;
+    const idx = indexOfRow(markersOf(lvl), mk);
+    if (idx < 0) return;
     pushHistory();
     patchActiveLevel({ Markers: markersOf(lvl).filter((_, i) => i !== idx) });
   }
@@ -183,14 +253,16 @@
     if (!lvl) return;
     patchActiveLevel({ InitBpm: { ...lvl.InitBpm, [field]: v } });
   }
-  // Patches without sorting — sorting on every keystroke would reorder the array while a row is
-  // keyed by index, so the focused DOM input would suddenly point at a different event. Defer
-  // the sort to the field's commit (blur) via the *commit* helpers below.
-  function patchBpmAt(idx: number, field: keyof BpmEvent, v: number) {
+  // Patches without sorting — sorting on every keystroke would move the row out from under the
+  // cursor while its tick is still half-typed. Defer the sort to the field's commit (blur/Enter)
+  // via the *commit* helpers below.
+  function patchBpmAt(ev: BpmEvent, field: keyof BpmEvent, v: number) {
     const lvl = $activeLevel;
     if (!lvl) return;
     const arr = lvl.BpmChangeEvents.slice();
-    arr[idx] = { ...arr[idx], [field]: v };
+    const idx = indexOfRow(arr, ev);
+    if (idx < 0) return;
+    arr[idx] = carryKey(arr[idx], { ...arr[idx], [field]: v });
     patchActiveLevel({ BpmChangeEvents: arr });
   }
   function commitBpmSort() {
@@ -204,22 +276,31 @@
   // its value but stops affecting timing. The add buttons already reject these ticks — enforce
   // the same rule when an existing row's Tick is edited. Validate at commit (onchange), not per
   // keystroke: typing "1200" transits "1", which may collide even though the final value doesn't.
-  function commitBpmTick(idx: number) {
+  // Returns the tick the row ended up with, for the field to resync to.
+  function commitBpmTick(ev: BpmEvent): number {
     const lvl = $activeLevel;
-    if (!lvl) return;
-    const tick = lvl.BpmChangeEvents[idx]?.Tick ?? 0;
+    const idx = lvl ? indexOfRow(lvl.BpmChangeEvents, ev) : -1;
+    if (!lvl || idx < 0) return ev.Tick;
+    let tick = lvl.BpmChangeEvents[idx].Tick;
     if (tick === lvl.InitBpm.Tick) {
       alert(`Tick ${tick} is the init BPM row — edit its value directly instead.`);
-      patchBpmAt(idx, 'Tick', tickBeforeEdit ?? 0);
+      tick = tickBeforeEdit ?? 0;
+      patchBpmAt(ev, 'Tick', tick);
     } else if (lvl.BpmChangeEvents.some((e, j) => j !== idx && e.Tick === tick)) {
       alert(`A BPM change already exists at tick ${tick}.`);
-      patchBpmAt(idx, 'Tick', tickBeforeEdit ?? 0);
+      tick = tickBeforeEdit ?? 0;
+      patchBpmAt(ev, 'Tick', tick);
     }
     commitBpmSort();
+    // The field can stay focused after an Enter-commit; a second edit reverts to this tick.
+    tickBeforeEdit = tick;
+    return tick;
   }
-  function deleteBpmAt(idx: number) {
+  function deleteBpmAt(ev: BpmEvent) {
     const lvl = $activeLevel;
     if (!lvl) return;
+    const idx = indexOfRow(lvl.BpmChangeEvents, ev);
+    if (idx < 0) return;
     pushHistory();
     patchActiveLevel({ BpmChangeEvents: lvl.BpmChangeEvents.filter((_, i) => i !== idx) });
   }
@@ -230,11 +311,13 @@
     if (!lvl) return;
     patchActiveLevel({ InitTimeSignature: { ...lvl.InitTimeSignature, [field]: v } });
   }
-  function patchTsAt(idx: number, field: keyof TimeSignatureEvent, v: number) {
+  function patchTsAt(ev: TimeSignatureEvent, field: keyof TimeSignatureEvent, v: number) {
     const lvl = $activeLevel;
     if (!lvl) return;
     const arr = lvl.TimeSignature.slice();
-    arr[idx] = { ...arr[idx], [field]: v };
+    const idx = indexOfRow(arr, ev);
+    if (idx < 0) return;
+    arr[idx] = carryKey(arr[idx], { ...arr[idx], [field]: v });
     patchActiveLevel({ TimeSignature: arr });
   }
   function commitTsSort() {
@@ -244,31 +327,40 @@
     patchActiveLevel({ TimeSignature: arr });
   }
   // Same collision rule as commitBpmTick — see the comment there.
-  function commitTsTick(idx: number) {
+  function commitTsTick(ev: TimeSignatureEvent): number {
     const lvl = $activeLevel;
-    if (!lvl) return;
-    const tick = lvl.TimeSignature[idx]?.Tick ?? 0;
+    const idx = lvl ? indexOfRow(lvl.TimeSignature, ev) : -1;
+    if (!lvl || idx < 0) return ev.Tick;
+    let tick = lvl.TimeSignature[idx].Tick;
     if (tick === lvl.InitTimeSignature.Tick) {
       alert(`Tick ${tick} is the init time signature row — edit its values directly instead.`);
-      patchTsAt(idx, 'Tick', tickBeforeEdit ?? 0);
+      tick = tickBeforeEdit ?? 0;
+      patchTsAt(ev, 'Tick', tick);
     } else if (lvl.TimeSignature.some((e, j) => j !== idx && e.Tick === tick)) {
       alert(`A TS change already exists at tick ${tick}.`);
-      patchTsAt(idx, 'Tick', tickBeforeEdit ?? 0);
+      tick = tickBeforeEdit ?? 0;
+      patchTsAt(ev, 'Tick', tick);
     }
     commitTsSort();
+    tickBeforeEdit = tick;
+    return tick;
   }
-  function deleteTsAt(idx: number) {
+  function deleteTsAt(ev: TimeSignatureEvent) {
     const lvl = $activeLevel;
     if (!lvl) return;
+    const idx = indexOfRow(lvl.TimeSignature, ev);
+    if (idx < 0) return;
     pushHistory();
     patchActiveLevel({ TimeSignature: lvl.TimeSignature.filter((_, i) => i !== idx) });
   }
 
-  function patchPhaseAt(idx: number, v: number) {
+  function patchPhaseAt(ev: PhaseEvent, v: number) {
     const lvl = $activeLevel;
     if (!lvl) return;
     const arr = lvl.PhaseChangeEvents.slice();
-    arr[idx] = { Tick: v };
+    const idx = indexOfRow(arr, ev);
+    if (idx < 0) return;
+    arr[idx] = carryKey(arr[idx], { Tick: v });
     patchActiveLevel({ PhaseChangeEvents: arr });
   }
   function commitPhaseSort() {
@@ -278,19 +370,25 @@
     patchActiveLevel({ PhaseChangeEvents: arr });
   }
   // Same collision rule as commitBpmTick (phases have no init row, so siblings only).
-  function commitPhaseTick(idx: number) {
+  function commitPhaseTick(ev: PhaseEvent): number {
     const lvl = $activeLevel;
-    if (!lvl) return;
-    const tick = lvl.PhaseChangeEvents[idx]?.Tick ?? 0;
+    const idx = lvl ? indexOfRow(lvl.PhaseChangeEvents, ev) : -1;
+    if (!lvl || idx < 0) return ev.Tick;
+    let tick = lvl.PhaseChangeEvents[idx].Tick;
     if (lvl.PhaseChangeEvents.some((e, j) => j !== idx && e.Tick === tick)) {
       alert(`A Phase change already exists at tick ${tick}.`);
-      patchPhaseAt(idx, tickBeforeEdit ?? 0);
+      tick = tickBeforeEdit ?? 0;
+      patchPhaseAt(ev, tick);
     }
     commitPhaseSort();
+    tickBeforeEdit = tick;
+    return tick;
   }
-  function deletePhaseAt(idx: number) {
+  function deletePhaseAt(ev: PhaseEvent) {
     const lvl = $activeLevel;
     if (!lvl) return;
+    const idx = indexOfRow(lvl.PhaseChangeEvents, ev);
+    if (idx < 0) return;
     pushHistory();
     patchActiveLevel({ PhaseChangeEvents: lvl.PhaseChangeEvents.filter((_, i) => i !== idx) });
   }
@@ -321,12 +419,13 @@
               step="0.001"
               value={lvl.InitBpm.Bpm}
               onfocus={() => pushHistory()}
-              oninput={(e) => patchInitBpm('Bpm', toPositiveBpm((e.currentTarget as HTMLInputElement).value))}
+              oninput={(e) => typed(e, parsePositiveBpm, (n) => patchInitBpm('Bpm', n))}
+              onchange={(e) => resync(e, commitTyped(e, parsePositiveBpm, (n) => patchInitBpm('Bpm', n)) ?? lvl.InitBpm.Bpm)}
             />
           </td>
           <td><span class="lock" title="initial — cannot delete">init</span></td>
         </tr>
-        {#each lvl.BpmChangeEvents as ev, i (i)}
+        {#each lvl.BpmChangeEvents as ev (rowKey(ev))}
           <tr>
             <td>
               <input
@@ -334,8 +433,11 @@
                 min="0"
                 value={ev.Tick}
                 onfocus={() => { pushHistory(); tickBeforeEdit = ev.Tick; }}
-                onchange={() => commitBpmTick(i)}
-                oninput={(e) => patchBpmAt(i, 'Tick', toTick((e.currentTarget as HTMLInputElement).value))}
+                onchange={(e) => {
+                  commitTyped(e, parseTick, (n) => patchBpmAt(ev, 'Tick', n));
+                  resync(e, commitBpmTick(ev));
+                }}
+                oninput={(e) => typed(e, parseTick, (n) => patchBpmAt(ev, 'Tick', n))}
               />
             </td>
             <td>
@@ -345,10 +447,11 @@
                 step="0.001"
                 value={ev.Bpm}
                 onfocus={() => pushHistory()}
-                oninput={(e) => patchBpmAt(i, 'Bpm', toPositiveBpm((e.currentTarget as HTMLInputElement).value))}
+                oninput={(e) => typed(e, parsePositiveBpm, (n) => patchBpmAt(ev, 'Bpm', n))}
+                onchange={(e) => resync(e, commitTyped(e, parsePositiveBpm, (n) => patchBpmAt(ev, 'Bpm', n)) ?? ev.Bpm)}
               />
             </td>
-            <td><button class="mini" onclick={() => deleteBpmAt(i)}>✕</button></td>
+            <td><button class="mini" onmousedown={keepFocus} onclick={() => deleteBpmAt(ev)}>✕</button></td>
           </tr>
         {/each}
       </tbody>
@@ -363,13 +466,13 @@
       >
         {detectState === 'busy' ? 'Analyzing…' : 'Detect BPM'}
       </button>
-      {#if detectState === 'done' && detectResult}
+      {#if detectState === 'done' && detectResult && detectFor === $editor.audioVersion}
         <div class="detect-result">
           <span class="mono">≈ {detectResult.bpm} BPM</span>
           <span class="conf">{confidenceLabel(detectResult.confidence)}</span>
           <button class="mini" onclick={applyDetectedBpm} title="Set the initial BPM to this estimate">Apply</button>
         </div>
-      {:else if detectState === 'error'}
+      {:else if detectState === 'error' && detectFor === $editor.audioVersion}
         <div class="detect-error">{detectError}</div>
       {/if}
     </div>
@@ -385,7 +488,8 @@
               min="1"
               value={lvl.InitTimeSignature.Numerator}
               onfocus={() => pushHistory()}
-              oninput={(e) => patchInitTs('Numerator', toPositiveInt((e.currentTarget as HTMLInputElement).value))}
+              oninput={(e) => typed(e, parsePositiveInt, (n) => patchInitTs('Numerator', n))}
+              onchange={(e) => resync(e, commitTyped(e, parsePositiveInt, (n) => patchInitTs('Numerator', n)) ?? lvl.InitTimeSignature.Numerator)}
             />
           </td>
           <td>
@@ -394,12 +498,13 @@
               min="1"
               value={lvl.InitTimeSignature.Denominator}
               onfocus={() => pushHistory()}
-              oninput={(e) => patchInitTs('Denominator', toPositiveInt((e.currentTarget as HTMLInputElement).value))}
+              oninput={(e) => typed(e, parsePositiveInt, (n) => patchInitTs('Denominator', n))}
+              onchange={(e) => resync(e, commitTyped(e, parsePositiveInt, (n) => patchInitTs('Denominator', n)) ?? lvl.InitTimeSignature.Denominator)}
             />
           </td>
           <td><span class="lock">init</span></td>
         </tr>
-        {#each lvl.TimeSignature as ev, i (i)}
+        {#each lvl.TimeSignature as ev (rowKey(ev))}
           <tr>
             <td>
               <input
@@ -407,8 +512,11 @@
                 min="0"
                 value={ev.Tick}
                 onfocus={() => { pushHistory(); tickBeforeEdit = ev.Tick; }}
-                onchange={() => commitTsTick(i)}
-                oninput={(e) => patchTsAt(i, 'Tick', toTick((e.currentTarget as HTMLInputElement).value))}
+                onchange={(e) => {
+                  commitTyped(e, parseTick, (n) => patchTsAt(ev, 'Tick', n));
+                  resync(e, commitTsTick(ev));
+                }}
+                oninput={(e) => typed(e, parseTick, (n) => patchTsAt(ev, 'Tick', n))}
               />
             </td>
             <td>
@@ -417,7 +525,8 @@
                 min="1"
                 value={ev.Numerator}
                 onfocus={() => pushHistory()}
-                oninput={(e) => patchTsAt(i, 'Numerator', toPositiveInt((e.currentTarget as HTMLInputElement).value))}
+                oninput={(e) => typed(e, parsePositiveInt, (n) => patchTsAt(ev, 'Numerator', n))}
+                onchange={(e) => resync(e, commitTyped(e, parsePositiveInt, (n) => patchTsAt(ev, 'Numerator', n)) ?? ev.Numerator)}
               />
             </td>
             <td>
@@ -426,10 +535,11 @@
                 min="1"
                 value={ev.Denominator}
                 onfocus={() => pushHistory()}
-                oninput={(e) => patchTsAt(i, 'Denominator', toPositiveInt((e.currentTarget as HTMLInputElement).value))}
+                oninput={(e) => typed(e, parsePositiveInt, (n) => patchTsAt(ev, 'Denominator', n))}
+                onchange={(e) => resync(e, commitTyped(e, parsePositiveInt, (n) => patchTsAt(ev, 'Denominator', n)) ?? ev.Denominator)}
               />
             </td>
-            <td><button class="mini" onclick={() => deleteTsAt(i)}>✕</button></td>
+            <td><button class="mini" onmousedown={keepFocus} onclick={() => deleteTsAt(ev)}>✕</button></td>
           </tr>
         {/each}
       </tbody>
@@ -439,7 +549,7 @@
     <table class="ev">
       <thead><tr><th>Tick</th><th></th></tr></thead>
       <tbody>
-        {#each lvl.PhaseChangeEvents as ev, i (i)}
+        {#each lvl.PhaseChangeEvents as ev (rowKey(ev))}
           <tr>
             <td>
               <input
@@ -447,11 +557,14 @@
                 min="0"
                 value={ev.Tick}
                 onfocus={() => { pushHistory(); tickBeforeEdit = ev.Tick; }}
-                onchange={() => commitPhaseTick(i)}
-                oninput={(e) => patchPhaseAt(i, toTick((e.currentTarget as HTMLInputElement).value))}
+                onchange={(e) => {
+                  commitTyped(e, parseTick, (n) => patchPhaseAt(ev, n));
+                  resync(e, commitPhaseTick(ev));
+                }}
+                oninput={(e) => typed(e, parseTick, (n) => patchPhaseAt(ev, n))}
               />
             </td>
-            <td><button class="mini" onclick={() => deletePhaseAt(i)}>✕</button></td>
+            <td><button class="mini" onmousedown={keepFocus} onclick={() => deletePhaseAt(ev)}>✕</button></td>
           </tr>
         {:else}
           <tr><td colspan="2" class="empty">No phase changes.</td></tr>
@@ -464,7 +577,7 @@
     <table class="ev">
       <thead><tr><th>Tick</th><th>Label</th><th>Note</th><th></th></tr></thead>
       <tbody>
-        {#each markersOf(lvl) as mk, i (i)}
+        {#each markersOf(lvl) as mk (rowKey(mk))}
           <tr>
             <td>
               <input
@@ -472,8 +585,12 @@
                 min="0"
                 value={mk.Tick}
                 onfocus={() => pushHistory()}
-                onchange={commitMarkerSort}
-                oninput={(e) => patchMarkerAt(i, 'Tick', toTick((e.currentTarget as HTMLInputElement).value))}
+                onchange={(e) => {
+                  const tick = commitTyped(e, parseTick, (n) => patchMarkerAt(mk, 'Tick', n)) ?? mk.Tick;
+                  commitMarkerSort();
+                  resync(e, tick);
+                }}
+                oninput={(e) => typed(e, parseTick, (n) => patchMarkerAt(mk, 'Tick', n))}
               />
             </td>
             <td>
@@ -481,7 +598,7 @@
                 type="text"
                 value={mk.Label}
                 onfocus={() => pushHistory()}
-                oninput={(e) => patchMarkerAt(i, 'Label', (e.currentTarget as HTMLInputElement).value)}
+                oninput={(e) => patchMarkerAt(mk, 'Label', (e.currentTarget as HTMLInputElement).value)}
               />
             </td>
             <td>
@@ -489,10 +606,10 @@
                 rows="2"
                 value={mk.Note ?? ''}
                 onfocus={() => pushHistory()}
-                oninput={(e) => patchMarkerAt(i, 'Note', (e.currentTarget as HTMLTextAreaElement).value)}
+                oninput={(e) => patchMarkerAt(mk, 'Note', (e.currentTarget as HTMLTextAreaElement).value)}
               ></textarea>
             </td>
-            <td><button class="mini" onclick={() => deleteMarkerAt(i)}>✕</button></td>
+            <td><button class="mini" onmousedown={keepFocus} onclick={() => deleteMarkerAt(mk)}>✕</button></td>
           </tr>
         {:else}
           <tr><td colspan="4" class="empty">No markers.</td></tr>
